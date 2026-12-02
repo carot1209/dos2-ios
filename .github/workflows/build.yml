@@ -1,0 +1,26 @@
+name: build-dylib
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lay fishhook
+        run: git clone --depth 1 https://github.com/facebook/fishhook.git third_party/fishhook
+      - name: Build DOS2ODR.dylib
+        run: |
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          xcrun -sdk iphoneos clang -arch arm64 -miphoneos-version-min=14.0 -isysroot "$SDK" \
+            -dynamiclib -fobjc-arc -O2 -Wall \
+            -Ithird_party/fishhook \
+            -framework Foundation \
+            -install_name @rpath/DOS2ODR.dylib \
+            -o DOS2ODR.dylib src/DOS2ODR.m third_party/fishhook/fishhook.c
+          file DOS2ODR.dylib
+          xcrun -sdk iphoneos nm -u DOS2ODR.dylib | head -50
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DOS2ODR
+          path: DOS2ODR.dylib
