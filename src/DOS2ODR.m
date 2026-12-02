@@ -17,6 +17,7 @@
 #include <sys/stat.h>
 #include <sys/mount.h>
 #include <os/lock.h>
+#include <os/log.h>
 #include "fishhook.h"
 
 static char gBD[1024];   // <bundle>/Data
@@ -42,7 +43,7 @@ static void LogLine(NSString *fmt, ...) {
     va_list ap; va_start(ap, fmt);
     NSString *s = [[NSString alloc] initWithFormat:fmt arguments:ap];
     va_end(ap);
-    NSLog(@"[DOS2ODR] %@", s);
+    os_log(OS_LOG_DEFAULT, "[DOS2ODR] %{public}s", s.UTF8String);
     if (gLog) {
         const char *c = strdup(s.UTF8String);
         dispatch_async(gLogQ, ^{ fprintf(gLog, "%s\n", c); fflush(gLog); free((void *)c); });
@@ -153,14 +154,19 @@ static BOOL IsTagName(NSString *n) {
 }
 static NSString *TagDir(NSString *tag) { return [gOdrDir stringByAppendingPathComponent:tag]; }
 static BOOL TagReady(NSString *tag) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *dir = TagDir(tag);
     BOOL isDir = NO;
-    if ([[NSFileManager defaultManager] fileExistsAtPath:TagDir(tag) isDirectory:&isDir] && isDir) return YES;
-    if (gAutoEmpty) {
-        [[NSFileManager defaultManager] createDirectoryAtPath:TagDir(tag) withIntermediateDirectories:YES attributes:nil error:nil];
-        LogLine(@"ODR tao thu muc rong cho tag %@ (che do thu nghiem)", tag);
-        return YES;
+    BOOL exists = [fm fileExistsAtPath:dir isDirectory:&isDir] && isDir;
+    if (!exists && !gAutoEmpty) return NO;
+    if (gAutoEmpty && [[fm contentsOfDirectoryAtPath:dir error:nil] count] == 0) {
+        // Che do thu nghiem: tao 1 file giu cho de game ghi nhan tag da tai
+        [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+        NSString *ph = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"_placeholder_%@.txt", tag]];
+        [[tag dataUsingEncoding:NSUTF8StringEncoding] writeToFile:ph atomically:YES];
+        LogLine(@"ODR tao file giu cho cho tag %@ (che do thu nghiem)", tag);
     }
-    return NO;
+    return YES;
 }
 static NSArray *MissingTags(id req) {
     NSMutableArray *m = [NSMutableArray array];
