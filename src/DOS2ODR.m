@@ -255,10 +255,69 @@ static BOOL h_urlres(id self, SEL _cmd, id *value, NSURLResourceKey key, NSError
     return ok;
 }
 
+// ---------- v3: tu "cai" tag ngay luc khoi dong (khong can ODR) ----------
+static NSArray *AllTags(void) {
+    NSMutableArray *a = [NSMutableArray array];
+    NSDictionary *n = @{ @"extra": @4, @"origins": @2, @"shared": @2, @"sounds": @4,
+                         @"textures": @3, @"video": @10, @"voice": @9 };
+    for (NSString *k in n) for (int i = 0; i < [n[k] intValue]; i++) [a addObject:[NSString stringWithFormat:@"%@_%d", k, i]];
+    return a;
+}
+static NSString *PrivVar(NSString *p) {
+    if ([p hasPrefix:@"/var/"]) return [@"/private" stringByAppendingString:p];
+    return p;
+}
+static void PreinstallTags(NSString *docs) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSUserDefaults *suite = [[NSUserDefaults alloc] initWithSuiteName:@"DOS2_ODR"];
+    NSString *dataDir = PrivVar([docs stringByAppendingPathComponent:@"Data"]);
+    [fm createDirectoryAtPath:dataDir withIntermediateDirectories:YES attributes:nil error:nil];
+    int installed = 0, placeholders = 0, kept = 0;
+    for (NSString *tag in AllTags()) {
+        NSString *key = [NSString stringWithFormat:@"tag_downloaded_path_set_%@", tag];
+        NSString *src = TagDir(tag);
+        NSMutableArray *urls = [NSMutableArray array];
+        NSDirectoryEnumerator *en = [fm enumeratorAtPath:src];
+        NSString *rel;
+        while ((rel = [en nextObject])) {
+            BOOL isDir = NO;
+            NSString *from = [src stringByAppendingPathComponent:rel];
+            if (![fm fileExistsAtPath:from isDirectory:&isDir] || isDir) continue;
+            NSString *to = [dataDir stringByAppendingPathComponent:rel];
+            [fm createDirectoryAtPath:[to stringByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil error:nil];
+            [fm removeItemAtPath:to error:nil];
+            NSError *e = nil;
+            if ([fm moveItemAtPath:from toPath:to error:&e]) [urls addObject:[NSURL fileURLWithPath:to]];
+            else LogLine(@"LOI chuyen %@: %@", rel, e.localizedDescription);
+        }
+        if (urls.count == 0 && gAutoEmpty) {
+            NSString *ph = [dataDir stringByAppendingPathComponent:[NSString stringWithFormat:@"_placeholder_%@.txt", tag]];
+            [[tag dataUsingEncoding:NSUTF8StringEncoding] writeToFile:ph atomically:YES];
+            [urls addObject:[NSURL fileURLWithPath:ph]];
+            placeholders++;
+        }
+        if (urls.count == 0) { if ([suite objectForKey:key]) kept++; continue; }
+        // gop voi danh sach cu (neu co) de cai tung phan nhieu lan
+        NSMutableSet *set = [NSMutableSet setWithArray:urls];
+        NSData *old = [suite objectForKey:key];
+        if (old) {
+            NSSet *classes = [NSSet setWithObjects:[NSSet class], [NSArray class], [NSURL class], nil];
+            id prev = [NSKeyedUnarchiver unarchivedObjectOfClasses:classes fromData:old error:nil];
+            if ([prev isKindOfClass:[NSSet class]] || [prev isKindOfClass:[NSArray class]])
+                for (NSURL *u in prev) if ([fm fileExistsAtPath:u.path]) [set addObject:u];
+        }
+        NSData *d = [NSKeyedArchiver archivedDataWithRootObject:set requiringSecureCoding:YES error:nil];
+        if (d) { [suite setObject:d forKey:key]; installed++; }
+        LogLine(@"PREINSTALL %@: %lu file", tag, (unsigned long)set.count);
+    }
+    [suite synchronize];
+    LogLine(@"PREINSTALL xong: %d tag ghi, %d placeholder, %d giu nguyen", installed, placeholders, kept);
+}
+
 __attribute__((constructor)) static void DOS2ODRInit(void) {
     @autoreleasepool {
         NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-        [ud registerDefaults:@{ @"odr_bypass": @YES, @"fake_free_space": @YES, @"odr_log": @YES, @"odr_auto_empty": @NO }];
+        [ud registerDefaults:@{ @"odr_bypass": @YES, @"fake_free_space": @YES, @"odr_log": @YES, @"odr_auto_empty": @NO, @"odr_preinstall": @YES }];
         gFakeFree = [ud boolForKey:@"fake_free_space"];
         gLogFiles = [ud boolForKey:@"odr_log"];
         gSeen = [NSMutableSet set];
@@ -288,6 +347,9 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
         gOdrDir = [docs stringByAppendingPathComponent:@"ODR"];
         [[NSFileManager defaultManager] createDirectoryAtPath:gOdrDir withIntermediateDirectories:YES attributes:nil error:nil];
         gAutoEmpty = [ud boolForKey:@"odr_auto_empty"];
+        if ([ud boolForKey:@"clear_on_demand_resources_on_start"])
+            LogLine(@"CANH BAO: 'Clear on demand resources at start' dang BAT -> game se xoa Documents/Data sau khi khoi dong. Hay TAT no.");
+        if ([ud boolForKey:@"odr_preinstall"]) PreinstallTags(docs);
         if ([ud boolForKey:@"odr_bypass"]) {
             Class c = NSClassFromString(@"NSBundleResourceRequest");
             orig_begin = Swz(c, @selector(beginAccessingResourcesWithCompletionHandler:), (IMP)h_begin);
@@ -304,7 +366,7 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
             Method m2 = class_getInstanceMethod([NSURL class], @selector(getResourceValue:forKey:error:));
             if (m2) orig_urlres = method_setImplementation(m2, (IMP)h_urlres);
         }
-        LogLine(@"Loaded v2. odr_bypass=%d fake_free=%d log=%d auto_empty=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty);
+        LogLine(@"Loaded v3. odr_bypass=%d fake_free=%d log=%d auto_empty=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty);
         LogLine(@"ODR dir   = %@", gOdrDir);
         LogLine(@"bundle Data = %s", gBD);
         LogLine(@"docs   Data = %s", gDD);
