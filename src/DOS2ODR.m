@@ -1,5 +1,5 @@
 // DOS2ODR - vá On-Demand Resources cho Divinity: Original Sin 2 (bản iPad chạy trên iPhone)
-//  1. Ép NSBundleResourceRequest luôn báo "đã có dữ liệu" (không xin App Store).
+//  1. Tag ODR co thu muc <Documents>/ODR/<tag> thi bao thanh cong; game tu chuyen noi dung sang Documents/Data.
 //  2. Chuyển hướng file: nếu game mở <app>/Data/... mà file không có trong app,
 //     thì lấy từ <Documents>/Data/... (bạn chép dữ liệu vào đó qua app Tệp).
 //  3. Báo dung lượng trống giả (để qua bước kiểm tra "needs at least X GB").
@@ -140,13 +140,51 @@ static NSArray *TagsOf(id req) {
     NSSet *t = [(NSBundleResourceRequest *)req tags];
     return t ? [[t allObjects] sortedArrayUsingSelector:@selector(compare:)] : @[];
 }
+static NSString *gOdrDir;   // <Documents>/ODR
+static IMP orig_begin, orig_cond, orig_pathfor, orig_copyurl, orig_copypath;
+static BOOL gAutoEmpty = NO;
+
+static BOOL IsTagName(NSString *n) {
+    if (n.length == 0 || n.length > 16) return NO;
+    static NSRegularExpression *re;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ re = [NSRegularExpression regularExpressionWithPattern:@"^(extra|origins|shared|sounds|textures|video|voice)_[0-9]+$" options:0 error:nil]; });
+    return [re numberOfMatchesInString:n options:0 range:NSMakeRange(0, n.length)] == 1;
+}
+static NSString *TagDir(NSString *tag) { return [gOdrDir stringByAppendingPathComponent:tag]; }
+static BOOL TagReady(NSString *tag) {
+    BOOL isDir = NO;
+    if ([[NSFileManager defaultManager] fileExistsAtPath:TagDir(tag) isDirectory:&isDir] && isDir) return YES;
+    if (gAutoEmpty) {
+        [[NSFileManager defaultManager] createDirectoryAtPath:TagDir(tag) withIntermediateDirectories:YES attributes:nil error:nil];
+        LogLine(@"ODR tao thu muc rong cho tag %@ (che do thu nghiem)", tag);
+        return YES;
+    }
+    return NO;
+}
+static NSArray *MissingTags(id req) {
+    NSMutableArray *m = [NSMutableArray array];
+    for (NSString *t in TagsOf(req)) if (!TagReady(t)) [m addObject:t];
+    return m;
+}
 static void h_begin(id self, SEL _cmd, void (^handler)(NSError *)) {
-    LogLine(@"ODR beginAccessing %@", [TagsOf(self) componentsJoinedByString:@","]);
-    if (handler) dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{ handler(nil); });
+    NSArray *miss = MissingTags(self);
+    LogLine(@"ODR beginAccessing %@ -> %@", [TagsOf(self) componentsJoinedByString:@","],
+            miss.count ? [NSString stringWithFormat:@"THIEU %@", [miss componentsJoinedByString:@","]] : @"OK (Documents/ODR)");
+    if (miss.count == 0) {
+        if (handler) dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{ handler(nil); });
+    } else {
+        ((void (*)(id, SEL, id))orig_begin)(self, _cmd, handler);
+    }
 }
 static void h_cond(id self, SEL _cmd, void (^handler)(BOOL)) {
-    LogLine(@"ODR conditionallyBegin %@", [TagsOf(self) componentsJoinedByString:@","]);
-    if (handler) dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{ handler(YES); });
+    NSArray *miss = MissingTags(self);
+    LogLine(@"ODR conditionallyBegin %@ -> %@", [TagsOf(self) componentsJoinedByString:@","], miss.count ? @"thieu" : @"OK");
+    if (miss.count == 0) {
+        if (handler) dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{ handler(YES); });
+    } else {
+        ((void (*)(id, SEL, id))orig_cond)(self, _cmd, handler);
+    }
 }
 static void h_end(id self, SEL _cmd) { }
 static NSProgress *h_progress(id self, SEL _cmd) {
@@ -154,10 +192,38 @@ static NSProgress *h_progress(id self, SEL _cmd) {
     p.completedUnitCount = 1;
     return p;
 }
-static void Swz(Class c, SEL s, IMP imp) {
+// [bundle pathForResource:@"extra_1" ofType:nil] -> <Documents>/ODR/extra_1
+static NSString *h_pathfor(id self, SEL _cmd, NSString *name, NSString *ext) {
+    NSString *r = ((NSString *(*)(id, SEL, NSString *, NSString *))orig_pathfor)(self, _cmd, name, ext);
+    if (!r && ext.length == 0 && IsTagName(name) && TagReady(name)) {
+        r = TagDir(name);
+        LogLine(@"pathForResource %@ -> %@", name, r);
+    }
+    return r;
+}
+// Chep tu Documents/ODR -> Documents/Data: doi thanh DI CHUYEN de khong ton gap doi dung luong
+static BOOL UnderOdr(NSString *p) { return p && gOdrDir && [p hasPrefix:gOdrDir]; }
+static BOOL h_copyurl(id self, SEL _cmd, NSURL *src, NSURL *dst, NSError **err) {
+    if (UnderOdr(src.path)) {
+        BOOL ok = [self moveItemAtURL:src toURL:dst error:err];
+        LogLine(@"move %@ -> %@ : %d", src.path.lastPathComponent, dst.path, ok);
+        return ok;
+    }
+    return ((BOOL (*)(id, SEL, NSURL *, NSURL *, NSError **))orig_copyurl)(self, _cmd, src, dst, err);
+}
+static BOOL h_copypath(id self, SEL _cmd, NSString *src, NSString *dst, NSError **err) {
+    if (UnderOdr(src)) {
+        BOOL ok = [self moveItemAtPath:src toPath:dst error:err];
+        LogLine(@"move %@ -> %@ : %d", src.lastPathComponent, dst, ok);
+        return ok;
+    }
+    return ((BOOL (*)(id, SEL, NSString *, NSString *, NSError **))orig_copypath)(self, _cmd, src, dst, err);
+}
+static IMP Swz(Class c, SEL s, IMP imp) {
     Method m = class_getInstanceMethod(c, s);
-    if (m) method_setImplementation(m, imp);
-    else LogLine(@"Khong tim thay method %@", NSStringFromSelector(s));
+    if (m) return method_setImplementation(m, imp);
+    LogLine(@"Khong tim thay method %@", NSStringFromSelector(s));
+    return NULL;
 }
 
 // ---------- Dung lượng trống (NSFileManager) ----------
@@ -186,7 +252,7 @@ static BOOL h_urlres(id self, SEL _cmd, id *value, NSURLResourceKey key, NSError
 __attribute__((constructor)) static void DOS2ODRInit(void) {
     @autoreleasepool {
         NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-        [ud registerDefaults:@{ @"odr_bypass": @YES, @"fake_free_space": @YES, @"odr_log": @YES }];
+        [ud registerDefaults:@{ @"odr_bypass": @YES, @"fake_free_space": @YES, @"odr_log": @YES, @"odr_auto_empty": @NO }];
         gFakeFree = [ud boolForKey:@"fake_free_space"];
         gLogFiles = [ud boolForKey:@"odr_log"];
         gSeen = [NSMutableSet set];
@@ -213,12 +279,18 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
         };
         rebind_symbols(rb, sizeof rb / sizeof rb[0]);
 
+        gOdrDir = [docs stringByAppendingPathComponent:@"ODR"];
+        [[NSFileManager defaultManager] createDirectoryAtPath:gOdrDir withIntermediateDirectories:YES attributes:nil error:nil];
+        gAutoEmpty = [ud boolForKey:@"odr_auto_empty"];
         if ([ud boolForKey:@"odr_bypass"]) {
             Class c = NSClassFromString(@"NSBundleResourceRequest");
-            Swz(c, @selector(beginAccessingResourcesWithCompletionHandler:), (IMP)h_begin);
-            Swz(c, @selector(conditionallyBeginAccessingResourcesWithCompletionHandler:), (IMP)h_cond);
+            orig_begin = Swz(c, @selector(beginAccessingResourcesWithCompletionHandler:), (IMP)h_begin);
+            orig_cond = Swz(c, @selector(conditionallyBeginAccessingResourcesWithCompletionHandler:), (IMP)h_cond);
             Swz(c, @selector(endAccessingResources), (IMP)h_end);
             Swz(c, @selector(progress), (IMP)h_progress);
+            orig_pathfor = Swz([NSBundle class], @selector(pathForResource:ofType:), (IMP)h_pathfor);
+            orig_copyurl = Swz([NSFileManager class], @selector(copyItemAtURL:toURL:error:), (IMP)h_copyurl);
+            orig_copypath = Swz([NSFileManager class], @selector(copyItemAtPath:toPath:error:), (IMP)h_copypath);
         }
         if (gFakeFree) {
             Method m1 = class_getInstanceMethod([NSFileManager class], @selector(attributesOfFileSystemForPath:error:));
@@ -226,7 +298,8 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
             Method m2 = class_getInstanceMethod([NSURL class], @selector(getResourceValue:forKey:error:));
             if (m2) orig_urlres = method_setImplementation(m2, (IMP)h_urlres);
         }
-        LogLine(@"Loaded. odr_bypass=%d fake_free=%d log=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles);
+        LogLine(@"Loaded v2. odr_bypass=%d fake_free=%d log=%d auto_empty=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty);
+        LogLine(@"ODR dir   = %@", gOdrDir);
         LogLine(@"bundle Data = %s", gBD);
         LogLine(@"docs   Data = %s", gDD);
     }
