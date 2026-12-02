@@ -296,17 +296,38 @@ static void PreinstallTags(NSString *docs) {
             [urls addObject:[NSURL fileURLWithPath:ph]];
             placeholders++;
         }
-        if (urls.count == 0) { if ([suite objectForKey:key]) kept++; continue; }
-        // gop voi danh sach cu (neu co) de cai tung phan nhieu lan
-        NSMutableSet *set = [NSMutableSet setWithArray:urls];
+        // Doc ban ghi cu cua game (co the la NSString hoac NSURL) va bat chuoc dinh dang
         NSData *old = [suite objectForKey:key];
+        NSArray *prevItems = @[];
         if (old) {
-            NSSet *classes = [NSSet setWithObjects:[NSSet class], [NSArray class], [NSURL class], nil];
+            NSSet *classes = [NSSet setWithObjects:[NSSet class], [NSArray class], [NSURL class], [NSString class], nil];
             id prev = [NSKeyedUnarchiver unarchivedObjectOfClasses:classes fromData:old error:nil];
-            if ([prev isKindOfClass:[NSSet class]] || [prev isKindOfClass:[NSArray class]])
-                for (NSURL *u in prev) if ([fm fileExistsAtPath:u.path]) [set addObject:u];
+            if ([prev isKindOfClass:[NSSet class]]) prevItems = [(NSSet *)prev allObjects];
+            else if ([prev isKindOfClass:[NSArray class]]) prevItems = prev;
+            if (prevItems.count && [tag isEqualToString:@"extra_0"])
+                LogLine(@"MAU ban ghi game (%@): class=%@ value=%@", tag, NSStringFromClass([prevItems[0] class]), prevItems[0]);
         }
-        NSData *d = [NSKeyedArchiver archivedDataWithRootObject:set requiringSecureCoding:YES error:nil];
+        if (urls.count == 0) { if (old) kept++; continue; }
+        BOOL useString = YES, relative = NO;
+        if (prevItems.count) {
+            id f = prevItems[0];
+            useString = [f isKindOfClass:[NSString class]];
+            if (useString) relative = ![(NSString *)f hasPrefix:@"/"];
+        }
+        NSMutableSet *set = [NSMutableSet set];
+        for (NSURL *u in urls) {
+            NSString *pth = u.path;
+            if (!useString) [set addObject:u];
+            else if (relative && [pth hasPrefix:dataDir]) [set addObject:[pth substringFromIndex:dataDir.length + 1]];
+            else [set addObject:pth];
+        }
+        for (id it in prevItems) {
+            NSString *pp = [it isKindOfClass:[NSURL class]] ? [(NSURL *)it path] : ([it isKindOfClass:[NSString class]] ? it : nil);
+            if (!pp) continue;
+            NSString *abs = [pp hasPrefix:@"/"] ? pp : [dataDir stringByAppendingPathComponent:pp];
+            if ([fm fileExistsAtPath:abs]) [set addObject:it];
+        }
+        NSData *d = [NSKeyedArchiver archivedDataWithRootObject:set requiringSecureCoding:NO error:nil];
         if (d) { [suite setObject:d forKey:key]; installed++; }
         LogLine(@"PREINSTALL %@: %lu file", tag, (unsigned long)set.count);
     }
@@ -366,7 +387,7 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
             Method m2 = class_getInstanceMethod([NSURL class], @selector(getResourceValue:forKey:error:));
             if (m2) orig_urlres = method_setImplementation(m2, (IMP)h_urlres);
         }
-        LogLine(@"Loaded v3. odr_bypass=%d fake_free=%d log=%d auto_empty=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty);
+        LogLine(@"Loaded v3.1. odr_bypass=%d fake_free=%d log=%d auto_empty=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty);
         LogLine(@"ODR dir   = %@", gOdrDir);
         LogLine(@"bundle Data = %s", gBD);
         LogLine(@"docs   Data = %s", gDD);
