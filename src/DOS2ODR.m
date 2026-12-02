@@ -370,7 +370,10 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
         gAutoEmpty = [ud boolForKey:@"odr_auto_empty"];
         if ([ud boolForKey:@"clear_on_demand_resources_on_start"])
             LogLine(@"CANH BAO: 'Clear on demand resources at start' dang BAT -> game se xoa Documents/Data sau khi khoi dong. Hay TAT no.");
-        if ([ud boolForKey:@"odr_preinstall"]) PreinstallTags(docs);
+        if ([ud boolForKey:@"odr_preinstall"]) {
+            @try { PreinstallTags(docs); }
+            @catch (NSException *ex) { LogLine(@"PREINSTALL LOI (bo qua): %@", ex.reason); }
+        }
         if ([ud boolForKey:@"odr_bypass"]) {
             Class c = NSClassFromString(@"NSBundleResourceRequest");
             orig_begin = Swz(c, @selector(beginAccessingResourcesWithCompletionHandler:), (IMP)h_begin);
