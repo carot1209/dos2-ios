@@ -246,7 +246,12 @@ static NSDictionary *h_fsattr(id self, SEL _cmd, NSString *path, NSError **err) 
 static IMP orig_urlres;
 static BOOL h_urlres(id self, SEL _cmd, id *value, NSURLResourceKey key, NSError **err) {
     NSURL *target = self;
-    if (gBDlen && [(NSURL *)self isFileURL]) {
+    // v3.5: KHONG chuyen huong cac khoa ve ten/duong dan (_NSURLPathKey, NSURLNameKey, ...)
+    // vi engine doc .path tu day; tra ve duong dan Documents lam engine loai goi pak.
+    BOOL pathKey = [key rangeOfString:@"Path"].location != NSNotFound ||
+                   [key rangeOfString:@"Name"].location != NSNotFound ||
+                   [key rangeOfString:@"Parent"].location != NSNotFound;
+    if (!pathKey && gBDlen && [(NSURL *)self isFileURL]) {
         const char *fs = ((NSURL *)self).fileSystemRepresentation;
         if (fs && BundlePrefix(fs) > 0) {
             char buf[1024]; int r = 0;
@@ -541,7 +546,7 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
             orig_itemattr = Swz([NSFileManager class], @selector(attributesOfItemAtPath:error:), (IMP)h_itemattr);
             orig_enum = Swz([NSFileManager class], @selector(enumeratorAtURL:includingPropertiesForKeys:options:errorHandler:), (IMP)h_enum);
         }
-        LogLine(@"Loaded v3.4. odr_bypass=%d fake_free=%d log=%d auto_empty=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty);
+        LogLine(@"Loaded v3.5. odr_bypass=%d fake_free=%d log=%d auto_empty=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty);
         LogLine(@"ODR dir   = %@", gOdrDir);
         LogLine(@"bundle Data = %s", gBD);
         LogLine(@"docs   Data = %s", gDD);
