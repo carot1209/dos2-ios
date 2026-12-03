@@ -430,9 +430,30 @@ static NSString *SetCfg(NSString *xml, NSString *key, long val, int *hits) {
     return [re stringByReplacingMatchesInString:xml options:0 range:NSMakeRange(0, xml.length)
                                    withTemplate:[NSString stringWithFormat:@"$1%ld$2", val]];
 }
+// v3.9: tung hieu ung rieng. Gia tri trong Cai dat: 0 = de game tu chon (khong dong vao),
+// voi cong tac: 1 = bat, 2 = tat; voi muc: n>0 -> ghi (n-1).
+static const char *kGfxToggles[][2] = {
+    {"gfx_shadows", "ShadowsEnabled"}, {"gfx_pointshadows", "PointLightShadowsEnabled"},
+    {"gfx_ssao", "SSAOEnabled"}, {"gfx_dof", "DOFEnabled"}, {"gfx_bloom", "BloomEnabled"},
+    {"gfx_godrays", "GodRaysEnabled"}, {"gfx_lensflare", "LensFlareEnabled"},
+    {"gfx_motionblur", "MotionBlurEnabled"}, {"gfx_cloth", "ClothGPUAcceleration"},
+};
+static const char *kGfxLevels[][2] = {
+    {"gfx_shadowq", "ShadowQuality"}, {"gfx_texture", "TextureDetail"}, {"gfx_model", "ModelDetail"},
+    {"gfx_lighting", "LightingDetail"}, {"gfx_aa", "AntiAliasing"}, {"gfx_filter", "TextureFiltering"},
+};
 static void ApplyGraphics(NSString *docs, NSUserDefaults *ud) {
     long pct = [ud integerForKey:@"gfx_scale"], fps = [ud integerForKey:@"gfx_fps"];
-    if (pct <= 0 && fps <= 0) { LogLine(@"GFX: tat (giu nguyen graphicSettings.lsx)"); return; }
+    NSMutableArray *edits = [NSMutableArray array];   // @[key, value]
+    for (size_t i = 0; i < sizeof(kGfxToggles)/sizeof(kGfxToggles[0]); i++) {
+        long v = [ud integerForKey:@(kGfxToggles[i][0])];
+        if (v == 1 || v == 2) [edits addObject:@[@(kGfxToggles[i][1]), @(v == 1 ? 1 : 0)]];
+    }
+    for (size_t i = 0; i < sizeof(kGfxLevels)/sizeof(kGfxLevels[0]); i++) {
+        long v = [ud integerForKey:@(kGfxLevels[i][0])];
+        if (v > 0) [edits addObject:@[@(kGfxLevels[i][1]), @(v - 1)]];
+    }
+    if (pct <= 0 && fps <= 0 && !edits.count) { LogLine(@"GFX: tat (giu nguyen graphicSettings.lsx)"); return; }
     NSFileManager *fm = [NSFileManager defaultManager];
     NSMutableArray *found = [NSMutableArray array];
     NSDirectoryEnumerator *en = [fm enumeratorAtPath:docs];
@@ -457,10 +478,15 @@ static void ApplyGraphics(NSString *docs, NSUserDefaults *ud) {
         NSString *xml = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
         if (!xml) continue;
         int hits = 0;
+        NSMutableString *desc = [NSMutableString string];
         if (pct > 0) { xml = SetCfg(xml, @"ScreenWidth", W, &hits); xml = SetCfg(xml, @"ScreenHeight", H, &hits); }
         if (fps > 0) { xml = SetCfg(xml, @"FrameCapEnabled", 1, &hits); xml = SetCfg(xml, @"FrameCapFPS", fps, &hits); }
+        for (NSArray *e in edits) {
+            xml = SetCfg(xml, e[0], [e[1] longValue], &hits);
+            [desc appendFormat:@" %@=%@", e[0], e[1]];
+        }
         BOOL ok = [xml writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
-        LogLine(@"GFX: %@ -> %ldx%ld (%ld%%), FPS %ld, %d khoa, ghi=%d", [path substringFromIndex:docs.length], W, H, pct, fps, hits, ok);
+        LogLine(@"GFX: %@ -> %ldx%ld (%ld%%), FPS %ld,%@ | %d khoa, ghi=%d", [path substringFromIndex:docs.length], W, H, pct, fps, desc, hits, ok);
     }
 }
 
@@ -678,7 +704,7 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
             orig_itemattr = Swz([NSFileManager class], @selector(attributesOfItemAtPath:error:), (IMP)h_itemattr);
             orig_enum = Swz([NSFileManager class], @selector(enumeratorAtURL:includingPropertiesForKeys:options:errorHandler:), (IMP)h_enum);
         }
-        LogLine(@"Loaded v3.8. odr_bypass=%d fake_free=%d log=%d auto_empty=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty);
+        LogLine(@"Loaded v3.9. odr_bypass=%d fake_free=%d log=%d auto_empty=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty);
         LogLine(@"ODR dir   = %@", gOdrDir);
         LogLine(@"bundle Data = %s", gBD);
         LogLine(@"docs   Data = %s", gDD);
