@@ -438,18 +438,20 @@ static void ApplyGraphics(NSString *docs, NSUserDefaults *ud) {
     NSDirectoryEnumerator *en = [fm enumeratorAtPath:docs];
     for (NSString *rel in en) {
         if (en.level > 4) { [en skipDescendants]; continue; }
-        if ([rel hasPrefix:@"Data"] || [rel hasPrefix:@"ODR"]) { [en skipDescendants]; continue; }
+        if ([rel hasPrefix:@"Data"] || [rel hasPrefix:@"ODR"] || [rel hasPrefix:@".Trash"]) { [en skipDescendants]; continue; }
         if ([rel.lastPathComponent isEqualToString:@"graphicSettings.lsx"]) [found addObject:[docs stringByAppendingPathComponent:rel]];
     }
     if (!found.count) { LogLine(@"GFX: chua co graphicSettings.lsx (game se tao, lan mo sau moi ap dung)"); return; }
     long W = 0, H = 0;
     if (pct > 0) {
+        // 100% = 1920 diem anh chieu ngang (muc game tu chon), chieu doc theo ti le man hinh that
         Class sc = objc_getClass("UIScreen");
         id scr = sc ? ((id (*)(id, SEL))objc_msgSend)(sc, sel_registerName("mainScreen")) : nil;
         CGRect nb = scr ? ((CGRect (*)(id, SEL))objc_msgSend)(scr, sel_registerName("nativeBounds")) : (CGRect){{0,0},{0,0}};
-        long lw = (long)MAX(nb.size.width, nb.size.height), lh = (long)MIN(nb.size.width, nb.size.height);
-        if (lw <= 0) { lw = 1792; lh = 828; }
-        W = (lw * pct / 100) & ~1L; H = (lh * pct / 100) & ~1L;
+        double lw = MAX(nb.size.width, nb.size.height), lh = MIN(nb.size.width, nb.size.height);
+        double aspect = (lw > 0 && lh > 0) ? lw / lh : 1920.0 / 888.0;
+        W = ((long)(1920.0 * pct / 100.0)) & ~1L;
+        H = ((long)(W / aspect + 0.5)) & ~1L;
     }
     for (NSString *path in found) {
         NSString *xml = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
