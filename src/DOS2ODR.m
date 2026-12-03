@@ -255,6 +255,7 @@ static BOOL h_urlres(id self, SEL _cmd, id *value, NSURLResourceKey key, NSError
         }
     }
     BOOL ok = ((BOOL (*)(id, SEL, id *, NSURLResourceKey, NSError **))orig_urlres)(target, _cmd, value, key, err);
+    if (target != self && [((NSURL *)self).path hasSuffix:@".pak"]) LogLine(@"getResourceValue %@ %@ -> DOCUMENTS ok=%d val=%@", ((NSURL *)self).lastPathComponent, key, ok, value ? *value : nil);
     if (gFakeFree && ok && value &&
         ([key isEqualToString:NSURLVolumeAvailableCapacityKey] ||
          [key isEqualToString:NSURLVolumeAvailableCapacityForImportantUsageKey] ||
@@ -293,6 +294,36 @@ static BOOL SkipName(NSString *n) {
 - (NSUInteger)level { return 0; }
 - (BOOL)isEnumeratingDirectoryPostOrder { return NO; }
 @end
+
+// v3.4: NSFileManager fileExistsAtPath / attributesOfItemAtPath cung chuyen huong (engine dung de kiem tra pak)
+static IMP orig_fexists, orig_fexistsdir, orig_itemattr;
+static NSString *RedirPath(NSString *path, BOOL *did) {
+    if (did) *did = NO;
+    if (!path || !gBDlen) return path;
+    const char *fs = path.fileSystemRepresentation;
+    if (!fs || BundlePrefix(fs) == 0) return path;
+    char buf[1024]; int r = 0;
+    Redirect(fs, buf, sizeof buf, &r);
+    if (!r) return path;
+    if (did) *did = YES;
+    return [NSString stringWithUTF8String:buf];
+}
+static BOOL h_fexists(id self, SEL _cmd, NSString *path) {
+    BOOL did; NSString *p = RedirPath(path, &did);
+    BOOL ok = ((BOOL (*)(id, SEL, NSString *))orig_fexists)(self, _cmd, p);
+    if ([path hasSuffix:@".pak"] && did) LogLine(@"fileExists %@ -> DOCUMENTS %d", path.lastPathComponent, ok);
+    return ok;
+}
+static BOOL h_fexistsdir(id self, SEL _cmd, NSString *path, BOOL *isDir) {
+    BOOL did; NSString *p = RedirPath(path, &did);
+    return ((BOOL (*)(id, SEL, NSString *, BOOL *))orig_fexistsdir)(self, _cmd, p, isDir);
+}
+static NSDictionary *h_itemattr(id self, SEL _cmd, NSString *path, NSError **err) {
+    BOOL did; NSString *p = RedirPath(path, &did);
+    NSDictionary *d = ((NSDictionary *(*)(id, SEL, NSString *, NSError **))orig_itemattr)(self, _cmd, p, err);
+    if ([path hasSuffix:@".pak"] && did) LogLine(@"attributesOfItem %@ -> DOCUMENTS size=%@", path.lastPathComponent, d[NSFileSize]);
+    return d;
+}
 
 static NSArray *h_contents(id self, SEL _cmd, NSString *path, NSError **err) {
     NSArray *(*f)(id, SEL, NSString *, NSError **) = (NSArray *(*)(id, SEL, NSString *, NSError **))orig_contents;
@@ -505,9 +536,12 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
             gBDs = [NSString stringWithUTF8String:gBD];
             gDDs = [NSString stringWithUTF8String:gDD];
             orig_contents = Swz([NSFileManager class], @selector(contentsOfDirectoryAtPath:error:), (IMP)h_contents);
+            orig_fexists = Swz([NSFileManager class], @selector(fileExistsAtPath:), (IMP)h_fexists);
+            orig_fexistsdir = Swz([NSFileManager class], @selector(fileExistsAtPath:isDirectory:), (IMP)h_fexistsdir);
+            orig_itemattr = Swz([NSFileManager class], @selector(attributesOfItemAtPath:error:), (IMP)h_itemattr);
             orig_enum = Swz([NSFileManager class], @selector(enumeratorAtURL:includingPropertiesForKeys:options:errorHandler:), (IMP)h_enum);
         }
-        LogLine(@"Loaded v3.3. odr_bypass=%d fake_free=%d log=%d auto_empty=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty);
+        LogLine(@"Loaded v3.4. odr_bypass=%d fake_free=%d log=%d auto_empty=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty);
         LogLine(@"ODR dir   = %@", gOdrDir);
         LogLine(@"bundle Data = %s", gBD);
         LogLine(@"docs   Data = %s", gDD);
