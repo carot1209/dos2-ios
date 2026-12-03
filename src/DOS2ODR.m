@@ -245,7 +245,16 @@ static NSDictionary *h_fsattr(id self, SEL _cmd, NSString *path, NSError **err) 
 }
 static IMP orig_urlres;
 static BOOL h_urlres(id self, SEL _cmd, id *value, NSURLResourceKey key, NSError **err) {
-    BOOL ok = ((BOOL (*)(id, SEL, id *, NSURLResourceKey, NSError **))orig_urlres)(self, _cmd, value, key, err);
+    NSURL *target = self;
+    if (gBDlen && [(NSURL *)self isFileURL]) {
+        const char *fs = ((NSURL *)self).fileSystemRepresentation;
+        if (fs && BundlePrefix(fs) > 0) {
+            char buf[1024]; int r = 0;
+            Redirect(fs, buf, sizeof buf, &r);
+            if (r) target = [NSURL fileURLWithFileSystemRepresentation:buf isDirectory:NO relativeToURL:nil];
+        }
+    }
+    BOOL ok = ((BOOL (*)(id, SEL, id *, NSURLResourceKey, NSError **))orig_urlres)(target, _cmd, value, key, err);
     if (gFakeFree && ok && value &&
         ([key isEqualToString:NSURLVolumeAvailableCapacityKey] ||
          [key isEqualToString:NSURLVolumeAvailableCapacityForImportantUsageKey] ||
@@ -253,6 +262,87 @@ static BOOL h_urlres(id self, SEL _cmd, id *value, NSURLResourceKey key, NSError
         *value = @(200LL * 1024 * 1024 * 1024);
     }
     return ok;
+}
+
+// ---------- v3.3: cho engine "thay" cac goi pak trong Documents/Data ----------
+// Engine quet <app>/Data bang NSFileManager enumeratorAtURL + getResourceValue(NSURLIsDirectoryKey).
+// Ta tron them file trong Documents/Data vao ket qua (duoi dang duong dan <app>/Data/...),
+// roi open/fopen/stat da duoc chuyen huong sang Documents/Data.
+static NSString *gBDs, *gDDs;
+static IMP orig_contents, orig_enum;
+static NSString *StripPriv(NSString *p) { return [p hasPrefix:@"/private/"] ? [p substringFromIndex:8] : p; }
+static NSString *MapToDocs(NSString *p) {
+    if (!p || !gBDs) return nil;
+    NSString *q = StripPriv(p), *b = StripPriv(gBDs);
+    if ([q isEqualToString:b]) return gDDs;
+    if ([q hasPrefix:[b stringByAppendingString:@"/"]]) return [gDDs stringByAppendingString:[q substringFromIndex:b.length]];
+    return nil;
+}
+static BOOL SkipName(NSString *n) {
+    return [n hasPrefix:@"tmp__placeholder"] || [n hasPrefix:@"_placeholder"] || [n isEqualToString:@".DS_Store"];
+}
+@interface D2Enum : NSDirectoryEnumerator { NSArray *_a; NSUInteger _i; }
+- (instancetype)initWithArray:(NSArray *)a;
+@end
+@implementation D2Enum
+- (instancetype)initWithArray:(NSArray *)a { if ((self = [super init])) { _a = a; } return self; }
+- (id)nextObject { return _i < _a.count ? _a[_i++] : nil; }
+- (NSDictionary *)fileAttributes { return nil; }
+- (NSDictionary *)directoryAttributes { return nil; }
+- (void)skipDescendants { }
+- (NSUInteger)level { return 0; }
+- (BOOL)isEnumeratingDirectoryPostOrder { return NO; }
+@end
+
+static NSArray *h_contents(id self, SEL _cmd, NSString *path, NSError **err) {
+    NSArray *(*f)(id, SEL, NSString *, NSError **) = (NSArray *(*)(id, SEL, NSString *, NSError **))orig_contents;
+    NSArray *a = f(self, _cmd, path, err);
+    NSString *d = MapToDocs(path);
+    if (!d) return a;
+    NSArray *b = f(self, _cmd, d, NULL);
+    if (!b.count) return a;
+    NSMutableOrderedSet *s = a ? [NSMutableOrderedSet orderedSetWithArray:a] : [NSMutableOrderedSet orderedSet];
+    NSUInteger before = s.count;
+    for (NSString *n in b) if (!SkipName(n)) [s addObject:n];
+    if (!a && err) *err = nil;
+    LogLine(@"contentsOfDirectory %@: +%lu muc tu Documents/Data", path, (unsigned long)(s.count - before));
+    return s.array;
+}
+
+static id h_enum(id self, SEL _cmd, NSURL *url, NSArray *keys, NSUInteger opts, id handler) {
+    id (*f)(id, SEL, NSURL *, NSArray *, NSUInteger, id) = (id (*)(id, SEL, NSURL *, NSArray *, NSUInteger, id))orig_enum;
+    id e = f(self, _cmd, url, keys, opts, handler);
+    NSString *d = url.isFileURL ? MapToDocs(url.path) : nil;
+    if (!d) return e;
+    @try {
+        NSString *base = StripPriv(url.path), *dbase = StripPriv(d);
+        NSMutableArray *out = [NSMutableArray array];
+        NSMutableSet *have = [NSMutableSet set];
+        for (NSURL *u in e) {
+            [out addObject:u];
+            NSString *p = StripPriv(u.path);
+            if (p.length > base.length) [have addObject:[p substringFromIndex:base.length]];
+        }
+        NSUInteger added = 0;
+        id de = f(self, _cmd, [NSURL fileURLWithPath:d isDirectory:YES], @[NSURLIsDirectoryKey], opts, nil);
+        for (NSURL *u in de) {
+            NSString *p = StripPriv(u.path);
+            if (p.length <= dbase.length) continue;
+            NSString *rel = [p substringFromIndex:dbase.length];      // dang "/abc/def.pak"
+            if (SkipName(rel.lastPathComponent) || [have containsObject:rel]) continue;
+            NSNumber *isDir = nil;
+            [u getResourceValue:&isDir forKey:NSURLIsDirectoryKey error:nil];
+            NSURL *fake = [NSURL fileURLWithPath:[url.path stringByAppendingString:rel] isDirectory:isDir.boolValue];
+            [out addObject:fake];
+            added++;
+            if ([rel hasSuffix:@".pak"]) LogLine(@"ENUM them goi: %@", rel);
+        }
+        LogLine(@"enumeratorAtURL %@: %lu muc goc + %lu tu Documents/Data", url.path, (unsigned long)(out.count - added), (unsigned long)added);
+        return [[D2Enum alloc] initWithArray:out];
+    } @catch (NSException *ex) {
+        LogLine(@"h_enum loi: %@", ex.reason);
+        return f(self, _cmd, url, keys, opts, handler);
+    }
 }
 
 // ---------- v3: tu "cai" tag ngay luc khoi dong (khong can ODR) ----------
@@ -358,7 +448,7 @@ static void MoveRootPaks(NSString *docs) {
 __attribute__((constructor)) static void DOS2ODRInit(void) {
     @autoreleasepool {
         NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-        [ud registerDefaults:@{ @"odr_bypass": @YES, @"fake_free_space": @YES, @"odr_log": @YES, @"odr_auto_empty": @NO, @"odr_preinstall": @YES }];
+        [ud registerDefaults:@{ @"odr_bypass": @YES, @"fake_free_space": @YES, @"odr_log": @YES, @"odr_auto_empty": @YES, @"odr_preinstall": @YES }];
         gFakeFree = [ud boolForKey:@"fake_free_space"];
         gLogFiles = [ud boolForKey:@"odr_log"];
         gSeen = [NSMutableSet set];
@@ -408,10 +498,16 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
         if (gFakeFree) {
             Method m1 = class_getInstanceMethod([NSFileManager class], @selector(attributesOfFileSystemForPath:error:));
             if (m1) orig_fsattr = method_setImplementation(m1, (IMP)h_fsattr);
+        }
+        {
             Method m2 = class_getInstanceMethod([NSURL class], @selector(getResourceValue:forKey:error:));
             if (m2) orig_urlres = method_setImplementation(m2, (IMP)h_urlres);
+            gBDs = [NSString stringWithUTF8String:gBD];
+            gDDs = [NSString stringWithUTF8String:gDD];
+            orig_contents = Swz([NSFileManager class], @selector(contentsOfDirectoryAtPath:error:), (IMP)h_contents);
+            orig_enum = Swz([NSFileManager class], @selector(enumeratorAtURL:includingPropertiesForKeys:options:errorHandler:), (IMP)h_enum);
         }
-        LogLine(@"Loaded v3.2. odr_bypass=%d fake_free=%d log=%d auto_empty=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty);
+        LogLine(@"Loaded v3.3. odr_bypass=%d fake_free=%d log=%d auto_empty=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty);
         LogLine(@"ODR dir   = %@", gOdrDir);
         LogLine(@"bundle Data = %s", gBD);
         LogLine(@"docs   Data = %s", gDD);
