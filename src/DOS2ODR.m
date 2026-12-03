@@ -461,6 +461,54 @@ static void ApplyGraphics(NSString *docs, NSUserDefaults *ud) {
         LogLine(@"GFX: %@ -> %ldx%ld (%ld%%), FPS %ld, %d khoa, ghi=%d", [path substringFromIndex:docs.length], W, H, pct, fps, hits, ok);
     }
 }
+
+// ---------- v3.8: dem FPS (dem so lan CAMetalLayer nextDrawable) + nhan tren man hinh ----------
+static volatile int gFrames = 0;
+static IMP orig_nextDrawable;
+static id gFpsLabel;
+static int gFpsTicks = 0;
+static id h_nextDrawable(id self, SEL _cmd) {
+    __atomic_add_fetch(&gFrames, 1, __ATOMIC_RELAXED);
+    return ((id (*)(id, SEL))orig_nextDrawable)(self, _cmd);
+}
+#define MSG(T, ...) ((T)objc_msgSend)(__VA_ARGS__)
+static void FpsTick(BOOL show) {
+    int f = __atomic_exchange_n(&gFrames, 0, __ATOMIC_RELAXED);
+    if (++gFpsTicks % 10 == 0) LogLine(@"FPS: %d", f);
+    if (!show) return;
+    id app = MSG(id (*)(id, SEL), (id)objc_getClass("UIApplication"), sel_registerName("sharedApplication"));
+    NSArray *wins = app ? MSG(NSArray *(*)(id, SEL), app, sel_registerName("windows")) : nil;
+    id win = wins.firstObject;
+    if (!win) return;
+    if (!gFpsLabel) {
+        id lbl = MSG(id (*)(id, SEL), (id)objc_getClass("UILabel"), sel_registerName("alloc"));
+        lbl = MSG(id (*)(id, SEL, CGRect), lbl, sel_registerName("initWithFrame:"), (CGRect){{44, 4}, {64, 18}});
+        id yellow = MSG(id (*)(id, SEL), (id)objc_getClass("UIColor"), sel_registerName("yellowColor"));
+        id bg = MSG(id (*)(id, SEL, CGFloat, CGFloat), (id)objc_getClass("UIColor"), sel_registerName("colorWithWhite:alpha:"), 0.0, 0.55);
+        id font = MSG(id (*)(id, SEL, CGFloat), (id)objc_getClass("UIFont"), sel_registerName("boldSystemFontOfSize:"), 12.0);
+        MSG(void (*)(id, SEL, id), lbl, sel_registerName("setTextColor:"), yellow);
+        MSG(void (*)(id, SEL, id), lbl, sel_registerName("setBackgroundColor:"), bg);
+        MSG(void (*)(id, SEL, id), lbl, sel_registerName("setFont:"), font);
+        MSG(void (*)(id, SEL, long), lbl, sel_registerName("setTextAlignment:"), 1L);
+        MSG(void (*)(id, SEL, BOOL), lbl, sel_registerName("setUserInteractionEnabled:"), NO);
+        gFpsLabel = lbl;
+    }
+    if (MSG(id (*)(id, SEL), gFpsLabel, sel_registerName("superview")) != win)
+        MSG(void (*)(id, SEL, id), win, sel_registerName("addSubview:"), gFpsLabel);
+    MSG(void (*)(id, SEL, id), win, sel_registerName("bringSubviewToFront:"), gFpsLabel);
+    MSG(void (*)(id, SEL, id), gFpsLabel, sel_registerName("setText:"), [NSString stringWithFormat:@"%d FPS", f]);
+}
+static void StartFpsCounter(BOOL show) {
+    Class ml = objc_getClass("CAMetalLayer");
+    Method m = ml ? class_getInstanceMethod(ml, sel_registerName("nextDrawable")) : NULL;
+    if (!m) { LogLine(@"FPS: khong tim thay CAMetalLayer"); return; }
+    orig_nextDrawable = method_setImplementation(m, (IMP)h_nextDrawable);
+    dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC, NSEC_PER_SEC / 20);
+    dispatch_source_set_event_handler(t, ^{ @try { FpsTick(show); } @catch (NSException *ex) { } });
+    dispatch_resume(t);
+    static dispatch_source_t keep; keep = t;
+}
 // ---------- v3: tu "cai" tag ngay luc khoi dong (khong can ODR) ----------
 static NSArray *AllTags(void) {
     NSMutableArray *a = [NSMutableArray array];
@@ -564,7 +612,7 @@ static void MoveRootPaks(NSString *docs) {
 __attribute__((constructor)) static void DOS2ODRInit(void) {
     @autoreleasepool {
         NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-        [ud registerDefaults:@{ @"odr_bypass": @YES, @"fake_free_space": @YES, @"odr_log": @YES, @"odr_auto_empty": @YES, @"odr_preinstall": @YES, @"gfx_scale": @0, @"gfx_fps": @0 }];
+        [ud registerDefaults:@{ @"odr_bypass": @YES, @"fake_free_space": @YES, @"odr_log": @YES, @"odr_auto_empty": @YES, @"odr_preinstall": @YES, @"gfx_scale": @0, @"gfx_fps": @0, @"gfx_show_fps": @NO }];
         gFakeFree = [ud boolForKey:@"fake_free_space"];
         gLogFiles = [ud boolForKey:@"odr_log"];
         gSeen = [NSMutableSet set];
@@ -596,6 +644,7 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
         gAutoEmpty = [ud boolForKey:@"odr_auto_empty"];
         if ([ud boolForKey:@"clear_on_demand_resources_on_start"])
             LogLine(@"CANH BAO: 'Clear on demand resources at start' dang BAT -> game se xoa Documents/Data sau khi khoi dong. Hay TAT no.");
+        @try { StartFpsCounter([ud boolForKey:@"gfx_show_fps"]); } @catch (NSException *ex) { }
         @try { ApplyGraphics(docs, ud); } @catch (NSException *ex) { LogLine(@"GFX loi: %@", ex.reason); }
         @try { MoveRootPaks(docs); } @catch (NSException *ex) { LogLine(@"MoveRootPaks loi: %@", ex.reason); }
         if ([ud boolForKey:@"odr_preinstall"]) {
