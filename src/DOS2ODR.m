@@ -259,6 +259,16 @@ static BOOL h_urlres(id self, SEL _cmd, id *value, NSURLResourceKey key, NSError
             if (r) target = [NSURL fileURLWithFileSystemRepresentation:buf isDirectory:NO relativeToURL:nil];
         }
     }
+    if (value && gBDlen && [(NSURL *)self isFileURL] && pathKey) {
+        const char *fs2 = ((NSURL *)self).fileSystemRepresentation;
+        if (fs2 && BundlePrefix(fs2) > 0) {
+            char b2[1024]; int r2 = 0; Redirect(fs2, b2, sizeof b2, &r2);
+            if (r2) {
+                if ([key isEqualToString:NSURLPathKey]) { *value = ((NSURL *)self).path; return YES; }
+                if ([key isEqualToString:NSURLNameKey]) { *value = ((NSURL *)self).lastPathComponent; return YES; }
+            }
+        }
+    }
     BOOL ok = ((BOOL (*)(id, SEL, id *, NSURLResourceKey, NSError **))orig_urlres)(target, _cmd, value, key, err);
     if (target != self && [((NSURL *)self).path hasSuffix:@".pak"]) LogLine(@"getResourceValue %@ %@ -> DOCUMENTS ok=%d val=%@", ((NSURL *)self).lastPathComponent, key, ok, value ? *value : nil);
     if (gFakeFree && ok && value &&
@@ -287,16 +297,28 @@ static NSString *MapToDocs(NSString *p) {
 static BOOL SkipName(NSString *n) {
     return [n hasPrefix:@"tmp__placeholder"] || [n hasPrefix:@"_placeholder"] || [n isEqualToString:@".DS_Store"];
 }
-@interface D2Enum : NSDirectoryEnumerator { NSArray *_a; NSUInteger _i; }
-- (instancetype)initWithArray:(NSArray *)a;
+@interface D2Enum : NSDirectoryEnumerator { NSArray *_a; NSArray *_lv; NSUInteger _i; NSUInteger _cur; }
+- (instancetype)initWithArray:(NSArray *)a levels:(NSArray *)lv;
 @end
 @implementation D2Enum
-- (instancetype)initWithArray:(NSArray *)a { if ((self = [super init])) { _a = a; } return self; }
-- (id)nextObject { return _i < _a.count ? _a[_i++] : nil; }
+- (instancetype)initWithArray:(NSArray *)a levels:(NSArray *)lv { if ((self = [super init])) { _a = a; _lv = lv; } return self; }
+- (id)nextObject {
+    if (_i >= _a.count) return nil;
+    _cur = [_lv[_i] unsignedIntegerValue];
+    return _a[_i++];
+}
+// Engine dung fast enumeration roi goi [enumerator level] cho tung muc -> tra tung muc mot
+- (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)st objects:(id __unsafe_unretained [])buf count:(NSUInteger)len {
+    if (st->state == 0) { st->mutationsPtr = &st->extra[0]; st->state = 1; }
+    id o = [self nextObject];
+    if (!o) return 0;
+    st->itemsPtr = buf; buf[0] = o;
+    return 1;
+}
 - (NSDictionary *)fileAttributes { return nil; }
 - (NSDictionary *)directoryAttributes { return nil; }
 - (void)skipDescendants { }
-- (NSUInteger)level { return 0; }
+- (NSUInteger)level { return _cur; }
 - (BOOL)isEnumeratingDirectoryPostOrder { return NO; }
 @end
 
@@ -353,10 +375,14 @@ static id h_enum(id self, SEL _cmd, NSURL *url, NSArray *keys, NSUInteger opts, 
     @try {
         NSString *base = StripPriv(url.path), *dbase = StripPriv(d);
         NSMutableArray *out = [NSMutableArray array];
+        NSMutableArray *lv = [NSMutableArray array];
         NSMutableSet *have = [NSMutableSet set];
         NSString *outBase = nil;   // tien to duong dan ma enumerator goc tra ve (thuong la /private/var/...)
         for (NSURL *u in e) {
             [out addObject:u];
+            {   NSString *pp = StripPriv(u.path);
+                NSString *r = pp.length > base.length ? [pp substringFromIndex:base.length] : @"";
+                [lv addObject:@([r componentsSeparatedByString:@"/"].count - 1)]; }
             if (!outBase) {
                 NSString *up = u.path;
                 outBase = [up hasPrefix:@"/private/"] && ![url.path hasPrefix:@"/private/"]
@@ -378,11 +404,12 @@ static id h_enum(id self, SEL _cmd, NSURL *url, NSArray *keys, NSUInteger opts, 
             if (!outBase) outBase = [url.path hasPrefix:@"/var/"] ? [@"/private" stringByAppendingString:url.path] : url.path;
             NSURL *fake = [NSURL fileURLWithPath:[outBase stringByAppendingString:rel] isDirectory:isDir.boolValue];
             [out addObject:fake];
+            [lv addObject:@([rel componentsSeparatedByString:@"/"].count - 1)];
             added++;
             if ([rel hasSuffix:@".pak"]) LogLine(@"ENUM them goi: %@", fake.path);
         }
         LogLine(@"enumeratorAtURL %@: %lu muc goc + %lu tu Documents/Data", url.path, (unsigned long)(out.count - added), (unsigned long)added);
-        return [[D2Enum alloc] initWithArray:out];
+        return [[D2Enum alloc] initWithArray:out levels:lv];
     } @catch (NSException *ex) {
         LogLine(@"h_enum loi: %@", ex.reason);
         return f(self, _cmd, url, keys, opts, handler);
@@ -554,7 +581,7 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
             orig_itemattr = Swz([NSFileManager class], @selector(attributesOfItemAtPath:error:), (IMP)h_itemattr);
             orig_enum = Swz([NSFileManager class], @selector(enumeratorAtURL:includingPropertiesForKeys:options:errorHandler:), (IMP)h_enum);
         }
-        LogLine(@"Loaded v3.6. odr_bypass=%d fake_free=%d log=%d auto_empty=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty);
+        LogLine(@"Loaded v3.7. odr_bypass=%d fake_free=%d log=%d auto_empty=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty);
         LogLine(@"ODR dir   = %@", gOdrDir);
         LogLine(@"bundle Data = %s", gBD);
         LogLine(@"docs   Data = %s", gDD);
