@@ -354,11 +354,18 @@ static id h_enum(id self, SEL _cmd, NSURL *url, NSArray *keys, NSUInteger opts, 
         NSString *base = StripPriv(url.path), *dbase = StripPriv(d);
         NSMutableArray *out = [NSMutableArray array];
         NSMutableSet *have = [NSMutableSet set];
+        NSString *outBase = nil;   // tien to duong dan ma enumerator goc tra ve (thuong la /private/var/...)
         for (NSURL *u in e) {
             [out addObject:u];
+            if (!outBase) {
+                NSString *up = u.path;
+                outBase = [up hasPrefix:@"/private/"] && ![url.path hasPrefix:@"/private/"]
+                          ? [@"/private" stringByAppendingString:url.path] : url.path;
+            }
             NSString *p = StripPriv(u.path);
             if (p.length > base.length) [have addObject:[p substringFromIndex:base.length]];
         }
+        if (out.count) LogLine(@"ENUM mau goc: %@", ((NSURL *)out.firstObject).path);
         NSUInteger added = 0;
         id de = f(self, _cmd, [NSURL fileURLWithPath:d isDirectory:YES], @[NSURLIsDirectoryKey], opts, nil);
         for (NSURL *u in de) {
@@ -368,10 +375,11 @@ static id h_enum(id self, SEL _cmd, NSURL *url, NSArray *keys, NSUInteger opts, 
             if (SkipName(rel.lastPathComponent) || [have containsObject:rel]) continue;
             NSNumber *isDir = nil;
             [u getResourceValue:&isDir forKey:NSURLIsDirectoryKey error:nil];
-            NSURL *fake = [NSURL fileURLWithPath:[url.path stringByAppendingString:rel] isDirectory:isDir.boolValue];
+            if (!outBase) outBase = [url.path hasPrefix:@"/var/"] ? [@"/private" stringByAppendingString:url.path] : url.path;
+            NSURL *fake = [NSURL fileURLWithPath:[outBase stringByAppendingString:rel] isDirectory:isDir.boolValue];
             [out addObject:fake];
             added++;
-            if ([rel hasSuffix:@".pak"]) LogLine(@"ENUM them goi: %@", rel);
+            if ([rel hasSuffix:@".pak"]) LogLine(@"ENUM them goi: %@", fake.path);
         }
         LogLine(@"enumeratorAtURL %@: %lu muc goc + %lu tu Documents/Data", url.path, (unsigned long)(out.count - added), (unsigned long)added);
         return [[D2Enum alloc] initWithArray:out];
@@ -546,7 +554,7 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
             orig_itemattr = Swz([NSFileManager class], @selector(attributesOfItemAtPath:error:), (IMP)h_itemattr);
             orig_enum = Swz([NSFileManager class], @selector(enumeratorAtURL:includingPropertiesForKeys:options:errorHandler:), (IMP)h_enum);
         }
-        LogLine(@"Loaded v3.5. odr_bypass=%d fake_free=%d log=%d auto_empty=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty);
+        LogLine(@"Loaded v3.6. odr_bypass=%d fake_free=%d log=%d auto_empty=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty);
         LogLine(@"ODR dir   = %@", gOdrDir);
         LogLine(@"bundle Data = %s", gBD);
         LogLine(@"docs   Data = %s", gDD);
