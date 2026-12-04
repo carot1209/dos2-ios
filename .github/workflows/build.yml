@@ -16,6 +16,7 @@ jobs:
             -dynamiclib -fobjc-arc -O2 -Wall \
             -Ithird_party/fishhook \
             -framework Foundation \
+            -framework QuartzCore \
             -install_name @rpath/DOS2ODR.dylib \
             -o DOS2ODR.dylib src/DOS2ODR.m third_party/fishhook/fishhook.c
           file DOS2ODR.dylib

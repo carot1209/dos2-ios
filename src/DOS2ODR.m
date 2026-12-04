@@ -18,9 +18,11 @@
 #include <sys/mount.h>
 #include <os/lock.h>
 #include <os/log.h>
+#include <math.h>
 #include "fishhook.h"
 #include <CoreGraphics/CGGeometry.h>
 #include <objc/message.h>
+#import "DOS2FPSLimiter.h"
 
 static char gBD[1024];   // <bundle>/Data
 static size_t gBDlen = 0;
@@ -466,12 +468,17 @@ static void ApplyGraphics(NSString *docs, NSUserDefaults *ud) {
     long W = 0, H = 0;
     if (pct > 0) {
         // 100% = 1920 diem anh chieu ngang (muc game tu chon), chieu doc theo ti le man hinh that
+        // Ho tro cac muc kDOS2ResScales (100%, 75%, 60%, 50%, 40%, 33%) va 67%
+        float scale = (float)pct / 100.0f;
+        for (int i = 0; i < kDOS2ResScaleCount; i++) {
+            if (fabsf(kDOS2ResScales[i] - scale) < 0.006f) { scale = kDOS2ResScales[i]; break; }
+        }
         Class sc = objc_getClass("UIScreen");
         id scr = sc ? ((id (*)(id, SEL))objc_msgSend)(sc, sel_registerName("mainScreen")) : nil;
         CGRect nb = scr ? ((CGRect (*)(id, SEL))objc_msgSend)(scr, sel_registerName("nativeBounds")) : (CGRect){{0,0},{0,0}};
         double lw = MAX(nb.size.width, nb.size.height), lh = MIN(nb.size.width, nb.size.height);
         double aspect = (lw > 0 && lh > 0) ? lw / lh : 1920.0 / 888.0;
-        W = ((long)(1920.0 * pct / 100.0)) & ~1L;
+        W = ((long)(1920.0 * scale)) & ~1L;
         H = ((long)(W / aspect + 0.5)) & ~1L;
     }
     for (NSString *path in found) {
@@ -640,7 +647,7 @@ static void MoveRootPaks(NSString *docs) {
 __attribute__((constructor)) static void DOS2ODRInit(void) {
     @autoreleasepool {
         NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-        [ud registerDefaults:@{ @"odr_bypass": @YES, @"fake_free_space": @YES, @"odr_log": @YES, @"odr_auto_empty": @YES, @"odr_preinstall": @YES, @"gfx_scale": @0, @"gfx_fps": @0, @"gfx_show_fps": @NO }];
+        [ud registerDefaults:@{ @"odr_bypass": @YES, @"fake_free_space": @YES, @"odr_log": @YES, @"odr_auto_empty": @YES, @"odr_preinstall": @YES, @"gfx_scale": @0, @"gfx_fps": @0, @"gfx_show_fps": @NO, @"gfx_thermal_cap": @YES }];
         gFakeFree = [ud boolForKey:@"fake_free_space"];
         gLogFiles = [ud boolForKey:@"odr_log"];
         gSeen = [NSMutableSet set];
@@ -649,7 +656,12 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
         NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
         NSString *docData = [docs stringByAppendingPathComponent:@"Data"];
         [[NSFileManager defaultManager] createDirectoryAtPath:docData withIntermediateDirectories:YES attributes:nil error:nil];
-        if (gLogFiles) gLog = fopen([docs stringByAppendingPathComponent:@"dos2odr.log"].fileSystemRepresentation, "w");
+        if (gLogFiles) {
+            const char *lp = [docs stringByAppendingPathComponent:@"dos2odr.log"].fileSystemRepresentation;
+            FILE *trunc = fopen(lp, "w");
+            if (trunc) fclose(trunc);
+            gLog = fopen(lp, "a");
+        }
 
         NSString *bundleData = [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:@"Data"];
         strlcpy(gBD, bundleData.fileSystemRepresentation, sizeof gBD);
@@ -673,6 +685,22 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
         if ([ud boolForKey:@"clear_on_demand_resources_on_start"])
             LogLine(@"CANH BAO: 'Clear on demand resources at start' dang BAT -> game se xoa Documents/Data sau khi khoi dong. Hay TAT no.");
         @try { StartFpsCounter([ud boolForKey:@"gfx_show_fps"]); } @catch (NSException *ex) { }
+        long targetFps = [ud integerForKey:@"gfx_fps"];
+        gDOS2TargetFPS = (targetFps > 0) ? (int)targetFps : 30;
+        gDOS2AutoThermalCap = [ud boolForKey:@"gfx_thermal_cap"];
+        [[NSNotificationCenter defaultCenter] addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+            (void)note;
+            NSUserDefaults *u = [NSUserDefaults standardUserDefaults];
+            long f = [u integerForKey:@"gfx_fps"];
+            int nf = (f > 0) ? (int)f : 30;
+            BOOL nt = [u boolForKey:@"gfx_thermal_cap"];
+            if (nf != gDOS2TargetFPS || nt != gDOS2AutoThermalCap) {
+                gDOS2TargetFPS = nf;
+                gDOS2AutoThermalCap = nt;
+                DOS2V310Log([NSString stringWithFormat:@"Config updated -> targetFPS=%d autoThermalCap=%d", gDOS2TargetFPS, gDOS2AutoThermalCap]);
+            }
+        }];
+        @try { DOS2InstallV310Hooks(); } @catch (NSException *ex) { LogLine(@"V310 hook loi: %@", ex.reason); }
         @try { ApplyGraphics(docs, ud); } @catch (NSException *ex) { LogLine(@"GFX loi: %@", ex.reason); }
         @try { MoveRootPaks(docs); } @catch (NSException *ex) { LogLine(@"MoveRootPaks loi: %@", ex.reason); }
         if ([ud boolForKey:@"odr_preinstall"]) {
@@ -704,7 +732,7 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
             orig_itemattr = Swz([NSFileManager class], @selector(attributesOfItemAtPath:error:), (IMP)h_itemattr);
             orig_enum = Swz([NSFileManager class], @selector(enumeratorAtURL:includingPropertiesForKeys:options:errorHandler:), (IMP)h_enum);
         }
-        LogLine(@"Loaded v3.9. odr_bypass=%d fake_free=%d log=%d auto_empty=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty);
+        LogLine(@"Loaded v3.10. odr_bypass=%d fake_free=%d log=%d auto_empty=%d target_fps=%d thermal_cap=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty, gDOS2TargetFPS, gDOS2AutoThermalCap);
         LogLine(@"ODR dir   = %@", gOdrDir);
         LogLine(@"bundle Data = %s", gBD);
         LogLine(@"docs   Data = %s", gDD);
