@@ -2,9 +2,9 @@
 """Va file chay DOS2 iOS 3.6.72, cap nhat menu Cai dat, dat dylib moi va dong IPA nho.
 
   python va_ipa.py                     va file chay + Root.plist (chua dong IPA)
-  python va_ipa.py --dylib X.dylib     them: chep dylib va dong DOS2_iPhone_v3.12.ipa
+  python va_ipa.py --dylib X.dylib     them: chep dylib va dong DOS2_iPhone_v3.13.ipa
 
-Chay lai nhieu lan khong sao. File goc duoc luu canh Payload voi duoi .truoc_v3.12.
+Chay lai nhieu lan khong sao. File goc duoc luu canh Payload voi duoi .truoc_v3.13.
 """
 import argparse, os, plistlib, shutil, struct, sys, zipfile
 
@@ -12,7 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BUILD = os.path.normpath(os.path.join(HERE, "..", "..", "builds", "dos2-3.6.72"))
 APPREL = "Payload/Divinity Original Sin 2.app"
 EXE = "Divinity Original Sin 2"
-VERSION = "v3.12"
+VERSION = "v3.13"
 NOP = 0xD503201F
 TEXT_VM = 0x100000000
 
@@ -96,7 +96,7 @@ def patch_plist(path, backup):
     out = []
     for p in d["PreferenceSpecifiers"]:
         k = p.get("Key")
-        if k in ("gfx_preset", "odr_log_files", "gfx_server_fps", "gfx_bench"):
+        if k in ("gfx_preset", "odr_log_files", "gfx_server_fps", "gfx_bench", "gc_skip", "mem_trace"):
             continue
         if k == "gfx_scale":
             out.append(toggle("gfx_preset", "Cau hinh iPhone 11 Pro Max", False))
@@ -109,9 +109,11 @@ def patch_plist(path, backup):
             out.append(NEW["gfx_bench"])
         if k == "odr_log":
             out.append(toggle("odr_log_files", "Log tung file (chi khi go loi)", False))
+            out.append(toggle("mem_trace", "Do RAM chi tiet (tim cho ton RAM)", True))
+            out.append(toggle("gc_skip", "Bo qua Game Center luc mo game", True))
     d["PreferenceSpecifiers"] = out
     keys = [p["Key"] for p in out if "Key" in p]
-    missing = [k for k in NEW if k not in keys] + [k for k in ("gfx_preset", "odr_log_files") if k not in keys]
+    missing = [k for k in NEW if k not in keys] + [k for k in ("gfx_preset", "odr_log_files", "gc_skip", "mem_trace") if k not in keys]
     if missing or len(keys) != len(set(keys)):
         sys.exit("LOI: Root.plist khong nhu cho doi: " + str(missing))
     new = plistlib.dumps(d, fmt=fmt, sort_keys=False)

@@ -9,6 +9,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Lay fishhook
         run: git clone --depth 1 https://github.com/facebook/fishhook.git third_party/fishhook
+      - name: Chay thu phan do RAM va Game Center tren macOS
+        run: |
+          clang -fobjc-arc -O2 -Wall -Isrc -Ithird_party/fishhook -framework Foundation -framework QuartzCore \
+            -framework Metal -framework GameKit -framework AppKit -lc++ -o test_v313 tests/test_v313.m third_party/fishhook/fishhook.c
+          ./test_v313
       - name: Build DOS2ODR.dylib
         run: |
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
