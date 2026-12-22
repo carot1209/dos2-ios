@@ -107,7 +107,7 @@ static inline __attribute__((always_inline)) void MemNote(void *p, size_t n) {
     if (n >= kMemStep) { MemAdd(p, n, MK_MALLOC, 0); return; }
     if ((tMemLeft -= (int64_t)(n < 16 ? 16 : n)) > 0) return;
     tMemRnd = tMemRnd * 1664525u + 1013904223u;                               // lech ngau nhien 50-150%, tranh trung nhip
-    tMemLeft = kMemStep / 2 + (tMemRnd >> 16);
+    tMemLeft += kMemStep / 2 + (tMemRnd >> 16);                               // cong don phan du, neu khong tong bi thap
     MemAdd(p, kMemStep, MK_MALLOC, 0);
 }
 

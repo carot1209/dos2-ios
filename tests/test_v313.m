@@ -18,7 +18,8 @@ extern void *cxx_new(size_t) __asm__("__Znwm");
 extern void cxx_del(void *) __asm__("__ZdlPv");
 static int gBad = 0;
 #define CHECK(c, ...) do { BOOL ok_ = (c); printf("%s ", ok_ ? "DAT " : "HONG"); printf(__VA_ARGS__); puts(""); if (!ok_) gBad++; } while (0)
-static double Live(int k) { return MB(gMemKindLive[k]); }
+// volatile: trinh bien dich coi malloc la khong dung toi bien toan cuc nen co the dung lai gia tri cu
+static double Live(int k) { return MB(*(volatile int64_t *)&gMemKindLive[k]); }
 
 __attribute__((noinline)) static void *AllocA(size_t n) { void *volatile p = malloc(n); return p; }
 __attribute__((noinline)) static void *AllocB(size_t n) { void *volatile p = cxx_new(n); return p; }
@@ -45,8 +46,8 @@ static void *Worker(void *arg) {
     os_unfair_lock_lock(&l); done++; os_unfair_lock_unlock(&l);
     while (__atomic_load_n(&done, 0) < 4) usleep(1000);
     if ((uintptr_t)arg == 1) {
-        double real = MB(gReal), est = Live(MK_MALLOC);
-        CHECK(fabs(est - real) < real * 0.08, "4 luong: that %.1f MB, uoc %.1f MB, bo %u mau", real, est, gMemDrop);
+        double real = MB(gReal), est = Live(MK_MALLOC) - 100;       // tru khoi 100 MB cua main
+        CHECK(fabs(est - real) < real * 0.04, "4 luong: that %.1f MB, uoc %.1f MB, bo %u mau", real, est, gMemDrop);
     }
     usleep(300000);
     for (int i = 0; i < N; i++) if (P[i]) { if (K[i]) cxx_del(P[i]); else free(P[i]); }
