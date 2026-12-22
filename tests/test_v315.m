@@ -15,10 +15,10 @@ static void LogLine(NSString *fmt, ...) {
 static int gBad = 0;
 #define CHECK(c, ...) do { BOOL ok_ = (c); printf("%s ", ok_ ? "DAT " : "HONG"); printf(__VA_ARGS__); puts(""); fflush(stdout); if (!ok_) gBad++; } while (0)
 
-// Hai ham goi malloc giong engine, co nhan ngay sau lenh goi
+// Hai ham goi malloc giong engine, co nhan ngay sau lenh goi (nop de trinh lien ket khong gop hai ham lam mot)
 __asm__(".text\n.p2align 2\n"
         "_EngineAlloc: stp x29, x30, [sp, #-16]!\n mov x29, sp\n bl _malloc\n _EngineRet: ldp x29, x30, [sp], #16\n ret\n"
-        "_LevelAlloc: stp x29, x30, [sp, #-16]!\n mov x29, sp\n bl _malloc\n _LevelRet: ldp x29, x30, [sp], #16\n ret\n");
+        "_LevelAlloc: stp x29, x30, [sp, #-16]!\n mov x29, sp\n nop\n bl _malloc\n _LevelRet: nop\n ldp x29, x30, [sp], #16\n ret\n");
 extern void *EngineAlloc(size_t), *LevelAlloc(size_t);
 extern char EngineRet[], LevelRet[];
 

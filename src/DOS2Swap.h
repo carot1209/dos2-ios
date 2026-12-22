@@ -10,6 +10,7 @@
 //  - Dang ky them mot malloc zone, nen neu thu vien he thong goi free/realloc/malloc_size tren con tro nay thi van dung.
 //  - Het cho, khong tao duoc file, hoac tu do thay van bi tinh vao RAM: quay ve malloc thuong.
 #import "DOS2Engine.h"
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <mach/mach.h>
@@ -41,6 +42,7 @@ static uintptr_t gSwBase = 0;
 static size_t gSwCap = 0, gSwMapped = 0;                                      // byte
 static uint32_t gSwHint = 0;                                                  // moi trang truoc day deu dang dung
 static int gSwFd = -1;
+static void *(*sw_mmap)(void *, size_t, int, int, int, off_t);                // ham goc, khong qua phan do cua DOS2Mem.h
 static BOOL gSwapOn = NO, gSwFull = NO;
 static int64_t gSwLive = 0;                                                   // byte dang cap
 static uintptr_t gSwRetEngine, gSwRetLevel;                                   // dia chi tro ve sau lenh goi malloc
@@ -62,7 +64,7 @@ static BOOL SwGrow(size_t need) {
     fstore_t fs = { F_ALLOCATEALL, F_PEOFPOSMODE, 0, (off_t)n, 0 };
     if (fcntl(gSwFd, F_PREALLOCATE, &fs) != 0 || ftruncate(gSwFd, (off_t)(gSwMapped + n)) != 0) { gSwFull = YES; return NO; }
     void *want = (void *)(gSwBase + gSwMapped);
-    if (mmap(want, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, gSwFd, (off_t)gSwMapped) != want) { gSwFull = YES; return NO; }
+    if (sw_mmap(want, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, gSwFd, (off_t)gSwMapped) != want) { gSwFull = YES; return NO; }
     __atomic_store_n(&gSwMapped, gSwMapped + n, __ATOMIC_RELEASE);
     return YES;
 }
@@ -208,13 +210,15 @@ static void SwapResident(double *res, double *dirty) {
 }
 static BOOL SwapInit(NSString *dir) {
     const char *path = [dir stringByAppendingPathComponent:@"dos2ram.bin"].fileSystemRepresentation;
+    sw_mmap = dlsym(RTLD_DEFAULT, "mmap");
+    if (!sw_mmap) return NO;
     unlink(path);
     gSwFd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
     if (gSwFd < 0) { LogLine(@"SWAP: khong tao duoc file tam (loi %d), dung bo nho thuong", errno); return NO; }
     fcntl(gSwFd, F_SETPROTECTIONCLASS, 4);                                    // doc/ghi duoc ca khi khoa may
     unlink(path);                                                             // game thoat la iOS tu xoa, ke ca khi vang
     for (size_t want = kSwMax; want >= (512u << 20) && !gSwCap; want -= 256u << 20) {
-        void *p = mmap(NULL, want + kSwPage, PROT_NONE, MAP_ANON | MAP_PRIVATE | MAP_NORESERVE, -1, 0);
+        void *p = sw_mmap(NULL, want + kSwPage, PROT_NONE, MAP_ANON | MAP_PRIVATE | MAP_NORESERVE, -1, 0);
         if (p == MAP_FAILED) continue;
         gSwBase = ((uintptr_t)p + kSwPage - 1) & ~(uintptr_t)(kSwPage - 1);
         gSwCap = want;
