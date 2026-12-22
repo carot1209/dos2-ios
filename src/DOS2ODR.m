@@ -431,12 +431,15 @@ static id h_enum(id self, SEL _cmd, NSURL *url, NSArray *keys, NSUInteger opts, 
 }
 
 
+static int gTicks = 0;
+#import "DOS2Cpu.h"
+#import "DOS2Gpu.h"
 // ---------- v3.8: dem FPS (dem so lan CAMetalLayer nextDrawable) + nhan tren man hinh ----------
 static volatile int gFrames = 0;
 static IMP orig_nextDrawable;
 static id gFpsLabel;
 static double gWinTime = 0, gWinMin = 0;   // cua so 10 giay
-static int gWinFrames = 0, gWinN = 0, gTicks = 0;
+static int gWinFrames = 0, gWinN = 0;
 static id h_nextDrawable(id self, SEL _cmd) {
     __atomic_add_fetch(&gFrames, 1, __ATOMIC_RELAXED);
     return ((id (*)(id, SEL))orig_nextDrawable)(self, _cmd);
@@ -444,29 +447,39 @@ static id h_nextDrawable(id self, SEL _cmd) {
 #define MSG(T, ...) ((T)objc_msgSend)(__VA_ARGS__)
 static void FpsTick(BOOL show) {
     int f = __atomic_exchange_n(&gFrames, 0, __ATOMIC_RELAXED);
+    gFrameTotal += (uint64_t)f;
     static CFTimeInterval last = 0;
     CFTimeInterval now = CACurrentMediaTime(), dt = now - last;
     last = now;
     NSProcessInfoThermalState heat = [NSProcessInfo processInfo].thermalState;
     UpdateFpsCap(heat);
+    UpdateServerCap();
     if (++gTicks == 20) LogGfxReadback();
-    if (dt > 0.5 && dt < 3.0) {                  // bo qua luc app bi treo nen / luong chinh ban nap man
+    BOOL valid = dt > 0.5 && dt < 3.0;
+    if (gLog) CpuTick(f / dt, valid && gTicks > 20);
+    LiveTick(valid);
+    if (valid) {                                 // bo qua luc app bi treo nen / luong chinh ban nap man
         double fps = f / dt;
         if (gWinN == 0 || fps < gWinMin) gWinMin = fps;
         gWinFrames += f; gWinTime += dt; gWinN++;
     }
     if (gWinN >= 10) {
         LogLine(@"FPS 10s: tb=%.1f thap=%.0f khoa=%d nhiet=%s", gWinFrames / gWinTime, gWinMin, gCapNow, ThermalName(heat));
+        if (gLog) { CpuTick10(); LoadTick10(); }
         gWinN = 0; gWinFrames = 0; gWinTime = 0;
     }
-    if (!show) return;
+    static BOOL wasBench = NO;
+    BOOL bench = gBench >= 0;
+    if (wasBench && !bench && !show) MSG(void (*)(id, SEL), gFpsLabel, sel_registerName("removeFromSuperview"));
+    wasBench = bench;
+    if (!show && !bench) return;
     id app = MSG(id (*)(id, SEL), (id)objc_getClass("UIApplication"), sel_registerName("sharedApplication"));
     NSArray *wins = app ? MSG(NSArray *(*)(id, SEL), app, sel_registerName("windows")) : nil;
     id win = wins.firstObject;
     if (!win) return;
     if (!gFpsLabel) {
         id lbl = MSG(id (*)(id, SEL), (id)objc_getClass("UILabel"), sel_registerName("alloc"));
-        lbl = MSG(id (*)(id, SEL, CGRect), lbl, sel_registerName("initWithFrame:"), (CGRect){{44, 4}, {64, 18}});
+        lbl = MSG(id (*)(id, SEL, CGRect), lbl, sel_registerName("initWithFrame:"), (CGRect){{44, 4}, {110, 18}});
         id yellow = MSG(id (*)(id, SEL), (id)objc_getClass("UIColor"), sel_registerName("yellowColor"));
         id bg = MSG(id (*)(id, SEL, CGFloat, CGFloat), (id)objc_getClass("UIColor"), sel_registerName("colorWithWhite:alpha:"), 0.0, 0.55);
         id font = MSG(id (*)(id, SEL, CGFloat), (id)objc_getClass("UIFont"), sel_registerName("boldSystemFontOfSize:"), 12.0);
@@ -480,7 +493,7 @@ static void FpsTick(BOOL show) {
     if (MSG(id (*)(id, SEL), gFpsLabel, sel_registerName("superview")) != win)
         MSG(void (*)(id, SEL, id), win, sel_registerName("addSubview:"), gFpsLabel);
     MSG(void (*)(id, SEL, id), win, sel_registerName("bringSubviewToFront:"), gFpsLabel);
-    MSG(void (*)(id, SEL, id), gFpsLabel, sel_registerName("setText:"), [NSString stringWithFormat:@"%d FPS", f]);
+    MSG(void (*)(id, SEL, id), gFpsLabel, sel_registerName("setText:"), bench ? [NSString stringWithFormat:@"DANG DO %d/%d", gBench + 1, kBenchSteps] : [NSString stringWithFormat:@"%d FPS", f]);
 }
 static void StartFpsCounter(BOOL show) {
     Class ml = objc_getClass("CAMetalLayer");
@@ -596,7 +609,7 @@ static void MoveRootPaks(NSString *docs) {
 __attribute__((constructor)) static void DOS2ODRInit(void) {
     @autoreleasepool {
         NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-        [ud registerDefaults:@{ @"odr_bypass": @YES, @"fake_free_space": @YES, @"odr_log": @YES, @"odr_auto_empty": @YES, @"odr_preinstall": @YES, @"odr_log_files": @NO, @"gfx_preset": @NO, @"gfx_scale": @0, @"gfx_fps": @0, @"gfx_show_fps": @NO, @"gfx_thermal_cap": @YES }];
+        [ud registerDefaults:@{ @"odr_bypass": @YES, @"fake_free_space": @YES, @"odr_log": @YES, @"odr_auto_empty": @YES, @"odr_preinstall": @YES, @"odr_log_files": @NO, @"gfx_preset": @NO, @"gfx_scale": @0, @"gfx_fps": @0, @"gfx_show_fps": @NO, @"gfx_thermal_cap": @YES, @"gfx_server_fps": @0, @"gfx_bench": @NO }];
         gFakeFree = [ud boolForKey:@"fake_free_space"];
         BOOL logOn = [ud boolForKey:@"odr_log"];
         gLogFiles = logOn && [ud boolForKey:@"odr_log_files"];
@@ -630,7 +643,13 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
         if ([ud boolForKey:@"clear_on_demand_resources_on_start"])
             LogLine(@"CANH BAO: 'Clear on demand resources at start' dang BAT -> game se xoa Documents/Data sau khi khoi dong. Hay TAT no.");
         @try { StartFpsCounter([ud boolForKey:@"gfx_show_fps"]); } @catch (NSException *ex) { }
+        [ud setBool:NO forKey:@"gfx_bench"];         // chi do khi nguoi dung bat luc dang choi
+        ReadServerConfig();
+        ReadLiveConfig();
+        [[NSNotificationCenter defaultCenter] addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil
+                                                      usingBlock:^(NSNotification *n) { (void)n; ReadServerConfig(); ReadLiveConfig(); }];
         @try { InstallEngineHooks(); } @catch (NSException *ex) { LogLine(@"ENGINE loi: %@", ex.reason); }
+        if (logOn) { @try { InstallGpuTimer(); } @catch (NSException *ex) { LogLine(@"GPU loi: %@", ex.reason); } }
         @try { MoveRootPaks(docs); } @catch (NSException *ex) { LogLine(@"MoveRootPaks loi: %@", ex.reason); }
         if ([ud boolForKey:@"odr_preinstall"]) {
             @try { PreinstallTags(docs); }
@@ -661,7 +680,7 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
             orig_itemattr = Swz([NSFileManager class], @selector(attributesOfItemAtPath:error:), (IMP)h_itemattr);
             orig_enum = Swz([NSFileManager class], @selector(enumeratorAtURL:includingPropertiesForKeys:options:errorHandler:), (IMP)h_enum);
         }
-        LogLine(@"Loaded v3.11. odr_bypass=%d fake_free=%d log_tung_file=%d auto_empty=%d fps=%d ha_khi_nong=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty, gFpsWant, gThermalCap);
+        LogLine(@"Loaded v3.12. odr_bypass=%d fake_free=%d log_tung_file=%d auto_empty=%d fps=%d ha_khi_nong=%d nhip_server=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty, gFpsWant, gThermalCap, gServerWant);
         LogLine(@"ODR dir   = %@", gOdrDir);
         LogLine(@"bundle Data = %s", gBD);
         LogLine(@"docs   Data = %s", gDD);

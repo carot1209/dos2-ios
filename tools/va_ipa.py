@@ -2,9 +2,9 @@
 """Va file chay DOS2 iOS 3.6.72, cap nhat menu Cai dat, dat dylib moi va dong IPA nho.
 
   python va_ipa.py                     va file chay + Root.plist (chua dong IPA)
-  python va_ipa.py --dylib X.dylib     them: chep dylib va dong DOS2_iPhone_v3.11.ipa
+  python va_ipa.py --dylib X.dylib     them: chep dylib va dong DOS2_iPhone_v3.12.ipa
 
-Chay lai nhieu lan khong sao. File goc duoc luu canh Payload voi duoi .truoc_v3.11.
+Chay lai nhieu lan khong sao. File goc duoc luu canh Payload voi duoi .truoc_v3.12.
 """
 import argparse, os, plistlib, shutil, struct, sys, zipfile
 
@@ -12,7 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BUILD = os.path.normpath(os.path.join(HERE, "..", "..", "builds", "dos2-3.6.72"))
 APPREL = "Payload/Divinity Original Sin 2.app"
 EXE = "Divinity Original Sin 2"
-VERSION = "v3.11"
+VERSION = "v3.12"
 NOP = 0xD503201F
 TEXT_VM = 0x100000000
 
@@ -76,6 +76,8 @@ def level(key, title, labels):
 NEW = {
     "gfx_fps": multi("gfx_fps", "Khoa FPS", ["Mac dinh (30)", "20", "30", "60 (rat nong may)"], [0, 20, 30, 60]),
     "gfx_thermal_cap": toggle("gfx_thermal_cap", "Tu dong ha xuong 20 FPS khi nong may", True),
+    "gfx_server_fps": multi("gfx_server_fps", "Nhip AI va luat choi (giam CPU)", ["Mac dinh (30)", "25", "20", "15"], [0, 25, 20, 15]),
+    "gfx_bench": toggle("gfx_bench", "Do chi phi hieu ung (dung yen 2 phut)", False),
     "gfx_scale": multi("gfx_scale", "Do phan giai", ["Mac dinh", "100%", "75%", "67%", "60%", "50%", "40%", "33%"], [0, 100, 75, 67, 60, 50, 40, 33]),
     "gfx_shadowq": level("gfx_shadowq", "Chat luong bong do", ["0 (dep nhat)", "1", "2 (nhe nhat)"]),
     "gfx_texture": level("gfx_texture", "Chat luong texture", ["0 (net nhat)", "1", "2", "3 (nhe nhat)"]),
@@ -94,7 +96,7 @@ def patch_plist(path, backup):
     out = []
     for p in d["PreferenceSpecifiers"]:
         k = p.get("Key")
-        if k in ("gfx_preset", "odr_log_files"):
+        if k in ("gfx_preset", "odr_log_files", "gfx_server_fps", "gfx_bench"):
             continue
         if k == "gfx_scale":
             out.append(toggle("gfx_preset", "Cau hinh iPhone 11 Pro Max", False))
@@ -102,6 +104,9 @@ def patch_plist(path, backup):
         if p.get("Titles", [None])[0] == "Game tu chon":
             p = dict(p, Titles=["Mac dinh"] + p["Titles"][1:])
         out.append(p)
+        if k == "gfx_thermal_cap":
+            out.append(NEW["gfx_server_fps"])
+            out.append(NEW["gfx_bench"])
         if k == "odr_log":
             out.append(toggle("odr_log_files", "Log tung file (chi khi go loi)", False))
     d["PreferenceSpecifiers"] = out
