@@ -83,7 +83,9 @@ int main(void) {
         CHECK(!nil_, "%d buffer deu xin duoc (%d loi)", N, nil_);
         CHECK(got < need * 1.1 + 32, "can %.0f MB, xin %.0f MB, %lu khoi", need, got, (unsigned long)p.chunkCount);
         CHECK(Wrong(dev, q, 7) == 0, "du lieu trong buffer dung");
+        void *volatile keep = malloc(20 << 20);                               // de bang gop theo ham co gi ma ghi
         MemDump(MemFootprint(), 500);
+        free(keep);
         CHECK([gOut containsString:@"heap Metal"] && [gOut containsString:@"RAMCT 1> "], "co ghi muc dung heap va bang gop theo ham");
         // tra xen ke roi xin lai, lap lai nhu doi ban do
         for (int round = 0; round < 3; round++) {
@@ -94,10 +96,11 @@ int main(void) {
         double again = MB(dev.currentAllocatedSize) - base;
         CHECK(again < need * 1.25 + 48, "khong phinh ra: %.0f MB", again);
         // nhieu luong cung xin
+        int fail = 0; int *pf = &fail;                                // bo dem rieng, khong lan voi loi truoc do
         dispatch_apply(8, dispatch_get_global_queue(0, 0), ^(size_t t) {
-            for (int k = 0; k < 2000; k++) { void *b = EBuf(heap, 1000 + (t * 7919 + (size_t)k * 104729) % 90000); if (!b) __atomic_add_fetch(&gBad, 1, 0); else ERel(b); }
+            for (int k = 0; k < 2000; k++) { void *b = EBuf(heap, 1000 + (t * 7919 + (size_t)k * 104729) % 90000); if (!b) __atomic_add_fetch(pf, 1, 0); else ERel(b); }
         });
-        CHECK(!gBad, "8 luong cung xin/tra");
+        CHECK(!fail, "8 luong cung xin/tra: %d loi", fail);
         for (int i = 0; i < N; i++) if (gB[i]) { ERel(gB[i]); gB[i] = NULL; }
         id<MTLCommandBuffer> last = [q commandBuffer]; [last commit]; [last waitUntilCompleted];
         usleep(200000);
