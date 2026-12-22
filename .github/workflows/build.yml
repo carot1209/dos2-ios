@@ -24,6 +24,18 @@ jobs:
           clang -arch arm64 -fobjc-arc -O2 -Wall -Isrc -Ithird_party/fishhook -framework Foundation -framework QuartzCore \
             -framework Metal -lc++ -o test_v315 tests/test_v315.m third_party/fishhook/fishhook.c
           ./test_v315
+      - name: Chay thu bo lay mau CPU tren macOS
+        run: |
+          clang -arch arm64 -fobjc-arc -O2 -Wall -Isrc -framework Foundation -framework QuartzCore -o test_v316 tests/test_v316.m
+          ./test_v316
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prof_mau
+          path: |
+            prof_mau.bin
+            test_v316
+          if-no-files-found: warn
       - name: Build DOS2ODR.dylib
         run: |
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
