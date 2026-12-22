@@ -42,6 +42,7 @@ static int gPfNmN = 0;
 static struct { os_unfair_lock l; uint32_t seq; float fps, gpu; uint8_t heat, cap; } gPfTick = { OS_UNFAIR_LOCK_INIT };
 static int (*gPfRusage)(int, int, void *) = NULL;
 static uint32_t gPfSuspFail = 0;
+static volatile uint64_t gPfHeld = 0, gPfHeldMax = 0, gPfTaken = 0, gPfOwnCpu = 0;   // gia cua viec do: thoi gian luong bi dung, CPU cua luong do (ns)
 
 static double PfNow(void) { return (double)clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9; }
 
@@ -92,6 +93,7 @@ static void PfSampleOne(int k, uint32_t ms) {
     PfSample *s = &gPf[gPfN];
     s->ms = ms; s->thr = (uint8_t)k; s->run = bi.run_state == TH_STATE_RUNNING; s->pad = 0;
     int n = 0;
+    uint64_t held = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     if (thread_suspend(t->port) != KERN_SUCCESS) { gPfSuspFail++; return; }
     // ---- tu day toi thread_resume: chi goi mach va doc nho ----
     arm_thread_state64_t st; mach_msg_type_number_t sn = ARM_THREAD_STATE64_COUNT;
@@ -110,6 +112,8 @@ static void PfSampleOne(int k, uint32_t ms) {
     }
     thread_resume(t->port);
     // ---- het doan cam ----
+    held = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - held;
+    gPfHeld += held; gPfTaken++; if (held > gPfHeldMax) gPfHeldMax = held;
     s->n = (uint8_t)n;
     if (n) gPfN++;
 }
@@ -181,6 +185,7 @@ static void *PfLoop(void *arg) {
             if (seen) PfFlush(seq, fps, gpu, heat, cap); else gPfN = 0;
             seen = seq;
             PfFindThreads();
+            gPfOwnCpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
         }
         if (!seen) continue;
         uint32_t ms = (uint32_t)((PfNow() - t0) * 1000);
@@ -213,8 +218,9 @@ static void ProfTick10(uint64_t framesTotal) {
     PfCount c = PfCounters();
     if (have && framesTotal > lastF && c.cpuNs > last.cpuNs) {
         double f = (double)(framesTotal - lastF), cy = (double)(c.cycles - last.cycles), in = (double)(c.instr - last.instr), ns = (double)(c.cpuNs - last.cpuNs);
-        LogLine(@"XUNG 10s: CPU chay %.2f GHz, %.1f trieu lenh/khung, %.1f ms CPU/khung, %.2f lenh/chu ky, vong thu %.2f GHz, doc trang %llu, file do %.1f MB",
-                cy / ns, in / f / 1e6, ns / f / 1e6, cy > 0 ? in / cy : 0, SpinGHz(), (unsigned long long)(c.pageins - last.pageins), (double)gPfBytes / 1048576.0);
+        LogLine(@"XUNG 10s: CPU chay %.2f GHz, %.1f trieu lenh/khung, %.1f ms CPU/khung, %.2f lenh/chu ky, vong thu %.2f GHz, doc trang %llu; bo do: %llu mau, dung luong %.0f us/mau (lau nhat %.1f ms), CPU %.2f s, file %.1f MB",
+                cy / ns, in / f / 1e6, ns / f / 1e6, cy > 0 ? in / cy : 0, SpinGHz(), (unsigned long long)(c.pageins - last.pageins),
+                (unsigned long long)gPfTaken, gPfTaken ? (double)gPfHeld / (double)gPfTaken / 1e3 : 0, (double)gPfHeldMax / 1e6, (double)gPfOwnCpu / 1e9, (double)gPfBytes / 1048576.0);
     }
     last = c; lastF = framesTotal; have = YES;
 }

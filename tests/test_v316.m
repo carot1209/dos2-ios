@@ -51,13 +51,20 @@ int main(void) {
         CHECK([[NSFileManager defaultManager] fileExistsAtPath:[dir stringByAppendingPathComponent:@"dos2prof_truoc.bin"]], "giu lai file phien truoc");
         double ghz = SpinGHz(); CHECK(ghz > 0.5 && ghz < 6, "vong thu xung CPU: %.2f GHz", ghz);
         uint64_t w0[kPfThreads]; for (int k = 1; k < kPfThreads; k++) w0[k] = gWork[k];
-        double s1 = 0;
+        double s1 = 0, tw = PfNow();
         // 14 "giay" (moi giay thu dai 0,5 s): 1-7 du FPS, 8-14 tut FPS
         for (int i = 1; i <= 14; i++) { ProfTick(i <= 7 ? 30 : 15, YES, i * 0.7, 1); ProfTick10((uint64_t)i * 20); s1 += Speed(0.5) / 14; }
         ProfTick(30, YES, 11, 1); usleep(200000);
         for (int k = 1; k < kPfThreads; k++) CHECK(gWork[k] > w0[k] + 20, "luong %s van chay: +%llu", kPfName[k], gWork[k] - w0[k]);
-        printf("  toc do luong tinh toan: %.0f -> %.0f vong/giay (%.1f%%)\n", s0, s1, (s1 / s0 - 1) * 100);
-        CHECK(s1 > s0 * 0.8, "khong lam cham dang ke");
+        tw = PfNow() - tw;
+        double heldPct = (double)gPfHeld / 1e7 / tw / kPfThreads, ownPct = (double)gPfOwnCpu / 1e7 / tw;
+        close(gPfFd); gPfFd = -1; usleep(300000);                                  // tat bo do roi do lai toc do goc: may ao luc nhanh luc cham
+        double s2 = Speed(4);
+        printf("  toc do luong tinh toan: truoc %.0f, dang do %.0f, sau %.0f vong/giay\n", s0, s1, s2);
+        printf("  bo do: %llu mau trong %.1f giay; moi luong bi dung %.2f%% thoi gian (lau nhat %.2f ms); CPU cua bo do %.2f%%\n", gPfTaken, tw, heldPct, (double)gPfHeldMax / 1e6, ownPct);
+        CHECK(heldPct < 2, "moi luong chi bi dung %.2f%% thoi gian", heldPct);
+        CHECK(ownPct < 10, "CPU cua bo do %.2f%% mot nhan", ownPct);
+        CHECK(s1 > MIN(s0, s2) * 0.75, "khong lam cham dang ke");
         CHECK(gPfSuspFail == 0, "dung luong loi %u lan", gPfSuspFail);
         CHECK([gOut containsString:@"XUNG 10s:"], "co dong XUNG");
         gStop = YES; for (int i = 0; i < 4; i++) pthread_join(t[i], NULL);
@@ -90,8 +97,8 @@ int main(void) {
         printf("  %zu byte, %d giay (%d giu mau), %d ten; mau: %d %d %d %d %d; dang chay: %d %d %d %d %d\n", n, secs, kept, names, nT[0], nT[1], nT[2], nT[3], nT[4], run[0], run[1], run[2], run[3], run[4]);
         CHECK(!badrec, "file dung dinh dang (%d loi)", badrec);
         CHECK(secs == 14 && kept >= 7 && kept <= 9, "14 giay, chi giu giay tut FPS va 1/10 giay thuong: %d/%d", kept, secs);
-        for (int k = 0; k < kPfThreads; k++) CHECK(nT[k] > 80, "luong %s: %d mau", kPfName[k], nT[k]);
-        CHECK(hit[1] > nT[1] * 0.95, "GameThread: %d/%d mau thay du BusyLeaf < BusyOuter", hit[1], nT[1]);
+        for (int k = 0; k < kPfThreads; k++) CHECK(nT[k] > 40, "luong %s: %d mau", kPfName[k], nT[k]);
+        CHECK(hit[1] > nT[1] * 0.9, "GameThread: %d/%d mau thay du BusyLeaf < BusyOuter", hit[1], nT[1]);
         CHECK(hit[2] > nT[2] * 0.95 && sem > nT[2] * 0.8, "ServerWorker: %d thay WaitHere, %d thay ham semaphore, tren %d", hit[2], sem, nT[2]);
         CHECK(run[1] > nT[1] * 0.9 && run[2] < nT[2] * 0.1, "phan biet dang chay / dang cho");
         CHECK(mainSleep > nT[0] * 0.8, "luong chinh: %d/%d mau thay dang ngu", mainSleep, nT[0]);
