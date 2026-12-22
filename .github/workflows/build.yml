@@ -14,6 +14,11 @@ jobs:
           clang -fobjc-arc -O2 -Wall -Isrc -Ithird_party/fishhook -framework Foundation -framework QuartzCore \
             -framework Metal -framework GameKit -framework AppKit -lc++ -o test_v313 tests/test_v313.m third_party/fishhook/fishhook.c
           ./test_v313
+      - name: Chay thu phan cap RAM do hoa tren macOS
+        run: |
+          clang -fobjc-arc -O2 -Wall -Isrc -Ithird_party/fishhook -framework Foundation -framework QuartzCore \
+            -framework Metal -lc++ -o test_v314 tests/test_v314.m third_party/fishhook/fishhook.c
+          ./test_v314
       - name: Build DOS2ODR.dylib
         run: |
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)

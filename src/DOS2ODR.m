@@ -611,7 +611,7 @@ static void MoveRootPaks(NSString *docs) {
 __attribute__((constructor)) static void DOS2ODRInit(void) {
     @autoreleasepool {
         NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-        [ud registerDefaults:@{ @"odr_bypass": @YES, @"fake_free_space": @YES, @"odr_log": @YES, @"odr_auto_empty": @YES, @"odr_preinstall": @YES, @"odr_log_files": @NO, @"gfx_preset": @NO, @"gfx_scale": @0, @"gfx_fps": @0, @"gfx_show_fps": @NO, @"gfx_thermal_cap": @YES, @"gfx_server_fps": @0, @"gfx_bench": @NO, @"mem_trace": @YES, @"gc_skip": @YES }];
+        [ud registerDefaults:@{ @"odr_bypass": @YES, @"fake_free_space": @YES, @"odr_log": @YES, @"odr_auto_empty": @YES, @"odr_preinstall": @YES, @"odr_log_files": @NO, @"gfx_preset": @NO, @"gfx_scale": @0, @"gfx_fps": @0, @"gfx_show_fps": @NO, @"gfx_thermal_cap": @YES, @"gfx_server_fps": @0, @"gfx_bench": @NO, @"mem_trace": @YES, @"gc_skip": @YES, @"gfx_heap_grow": @YES }];
         gFakeFree = [ud boolForKey:@"fake_free_space"];
         BOOL logOn = [ud boolForKey:@"odr_log"];
         gLogFiles = logOn && [ud boolForKey:@"odr_log_files"];
@@ -653,6 +653,7 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
         @try { InstallEngineHooks(); } @catch (NSException *ex) { LogLine(@"ENGINE loi: %@", ex.reason); }
         if ([ud boolForKey:@"gc_skip"]) { @try { InstallGameCenterSkip(); } @catch (NSException *ex) { LogLine(@"GC loi: %@", ex.reason); } }
         if (logOn) { @try { InstallGpuTimer(); } @catch (NSException *ex) { LogLine(@"GPU loi: %@", ex.reason); } }
+        if ([ud boolForKey:@"gfx_heap_grow"]) { @try { InstallHeapGrow(); } @catch (NSException *ex) { LogLine(@"HEAP loi: %@", ex.reason); } }
         if (logOn && [ud boolForKey:@"mem_trace"]) { @try { StartMemTrace(); } @catch (NSException *ex) { LogLine(@"RAM loi: %@", ex.reason); } }
         @try { MoveRootPaks(docs); } @catch (NSException *ex) { LogLine(@"MoveRootPaks loi: %@", ex.reason); }
         if ([ud boolForKey:@"odr_preinstall"]) {
@@ -684,7 +685,7 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
             orig_itemattr = Swz([NSFileManager class], @selector(attributesOfItemAtPath:error:), (IMP)h_itemattr);
             orig_enum = Swz([NSFileManager class], @selector(enumeratorAtURL:includingPropertiesForKeys:options:errorHandler:), (IMP)h_enum);
         }
-        LogLine(@"Loaded v3.13. odr_bypass=%d fake_free=%d log_tung_file=%d auto_empty=%d fps=%d ha_khi_nong=%d nhip_server=%d gc_skip=%d mem_trace=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty, gFpsWant, gThermalCap, gServerWant, [ud boolForKey:@"gc_skip"], [ud boolForKey:@"mem_trace"]);
+        LogLine(@"Loaded v3.14. odr_bypass=%d fake_free=%d log_tung_file=%d auto_empty=%d fps=%d ha_khi_nong=%d nhip_server=%d gc_skip=%d mem_trace=%d heap_grow=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty, gFpsWant, gThermalCap, gServerWant, [ud boolForKey:@"gc_skip"], [ud boolForKey:@"mem_trace"], [ud boolForKey:@"gfx_heap_grow"]);
         LogLine(@"ODR dir   = %@", gOdrDir);
         LogLine(@"bundle Data = %s", gBD);
         LogLine(@"docs   Data = %s", gDD);

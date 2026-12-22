@@ -8,6 +8,7 @@
 //  - Luong rieng xem RAM moi 0,5 giay; ghi "RAM:" khi thay doi nhieu va "RAMCT" (chi tiet) moi khi tang them 150 MB
 //    hoac sap het. Ghi ngay luc do, vi iOS tat game khi het RAM ma khong bao truoc.
 #import "DOS2Engine.h"
+#import "DOS2Heap.h"
 #include "fishhook.h"
 #include <dlfcn.h>
 #include <mach/mach.h>
@@ -186,7 +187,6 @@ static void d_tex(void *o, SEL s) {                                           //
     MemDealloc(o, s, o_dtex, kind);
 }
 static void d_buf(void *o, SEL s) { MemDealloc(o, s, o_dbuf, MK_BUF); }
-static void d_heap(void *o, SEL s) { MemDealloc(o, s, o_dheap, MK_HEAP); }
 static void HookDealloc(void *o, IMP hook, IMP *orig) {                       // goi duoi khoa gMetalLock
     if (*orig) return;
     Class c = object_getClass((__bridge id)o);
@@ -197,6 +197,13 @@ static void HookDealloc(void *o, IMP hook, IMP *orig) {                       //
     if (!class_addMethod(c, s, hook, method_getTypeEncoding(m))) method_setImplementation(m, hook);
 }
 static os_unfair_lock gMetalLock = OS_UNFAIR_LOCK_INIT;
+static void *gHeapList[64];                                                    // cac heap dang song, de doc muc dung that
+static void d_heap(void *o, SEL s) {
+    os_unfair_lock_lock(&gMetalLock);
+    for (int i = 0; i < 64; i++) if (gHeapList[i] == o) gHeapList[i] = NULL;
+    os_unfair_lock_unlock(&gMetalLock);
+    MemDealloc(o, s, o_dheap, MK_HEAP);
+}
 static void *MetalDone(void *o, int kind, uint32_t aux, IMP dhook, IMP *dorig) {
     if (!o || tMemInMetal) return o;
     os_unfair_lock_lock(&gMetalLock); HookDealloc(o, dhook, dorig); os_unfair_lock_unlock(&gMetalLock);
@@ -218,9 +225,10 @@ static void *h_mbufb(void *d, SEL s, const void *p, size_t n, size_t opt) {
 }
 static void *h_mheap(void *d, SEL s, void *desc) {
     void *o = METAL_CALL(((void *(*)(void *, SEL, void *))o_mheap)(d, s, desc));
-    if (!o || tMemInMetal) return o;
+    if (!o || tMemInMetal || object_getClass((__bridge id)o) == [DOS2HeapPool class]) return o;   // cac khoi cua pool tu di qua day
     os_unfair_lock_lock(&gMetalLock);
     HookDealloc(o, (IMP)d_heap, &o_dheap);
+    for (int i = 0; i < 64; i++) if (!gHeapList[i]) { gHeapList[i] = o; break; }
     if (!o_htex) {
         Method m = class_getInstanceMethod(object_getClass((__bridge id)o), sel_registerName("newTextureWithDescriptor:"));
         if (m) { o_htex = method_getImplementation(m); method_setImplementation(m, (IMP)h_htex); }
@@ -258,6 +266,7 @@ static double MemMetal(void) {
 // RAM that theo nhan vung nho cua he dieu hanh (1-12 = malloc, 30 = stack, 88/100 = do hoa...). Tinh trang da ghi + da nen.
 static NSString *MemRegions(void) {
     static uint64_t dirty[256]; static uint32_t count[256];
+    NSMutableString *big = [NSMutableString string];
     memset(dirty, 0, sizeof dirty); memset(count, 0, sizeof count);
     vm_address_t a = 0; vm_size_t sz = 0; natural_t depth = 0;
     for (int guard = 0; guard < 60000; guard++) {
@@ -265,7 +274,9 @@ static NSString *MemRegions(void) {
         if (vm_region_recurse_64(mach_task_self(), &a, &sz, &depth, (vm_region_recurse_info_t)&in, &c) != KERN_SUCCESS) break;
         if (!in.is_submap) {
             unsigned t = in.user_tag & 255;
-            dirty[t] += ((uint64_t)in.pages_dirtied + in.pages_swapped_out) * vm_kernel_page_size;
+            uint64_t w = ((uint64_t)in.pages_dirtied + in.pages_swapped_out) * vm_kernel_page_size;
+            dirty[t] += w;
+            if (sz >= 12u << 20 && t <= 12) [big appendFormat:@" %.0f/%.0f", MB(w), MB(sz)];
             count[t]++;
         }
         a += sz; depth = 0;
@@ -278,7 +289,50 @@ static NSString *MemRegions(void) {
         [m appendFormat:@" %d=%.0fMB/%u", best, MB(dirty[best]), count[best]];
         dirty[best] = 0;
     }
+    [m appendFormat:@" | khoi malloc lon (da cham/kich thuoc MB):%@", big];
     return m;
+}
+// Muc dung that cua tung heap Metal
+static NSString *MemHeaps(void) {
+    NSMutableString *m = [NSMutableString string];
+    size_t (*g)(void *, SEL) = (size_t (*)(void *, SEL))(void *)objc_msgSend;
+    SEL us = sel_registerName("usedSize"), sz = sel_registerName("size");
+    double v[64][2]; int n = 0;
+    os_unfair_lock_lock(&gMetalLock);
+    for (int i = 0; i < 64; i++) if (gHeapList[i]) { v[n][0] = MB(g(gHeapList[i], us)); v[n++][1] = MB(g(gHeapList[i], sz)); }
+    os_unfair_lock_unlock(&gMetalLock);
+    for (int i = 0; i < n; i++) [m appendFormat:@" %.1f/%.0f", v[i][0], v[i][1]];
+    return m;
+}
+// Gop theo ham: moi dia chi goi duoc cong tong cua MOI diem goi di qua no, nen cac khoan nho cung hien ra
+static void MemByFunc(int no) {
+    enum { N = 32768 };
+    static uint32_t pc[N]; static int64_t sum[N];
+    memset(pc, 0, sizeof pc); memset(sum, 0, sizeof sum);
+    for (int i = 1; i < kMemSites; i++) {
+        MemSite *s = &gMemSite[i];
+        int64_t v = __atomic_load_n(&s->live, __ATOMIC_RELAXED);
+        if (v <= 0 || s->kind != MK_MALLOC) continue;
+        for (int j = 0; j < s->depth; j++) {
+            BOOL dup = NO;                                                    // ham de quy chi tinh mot lan
+            for (int k = 0; k < j; k++) if (s->pc[k] == s->pc[j]) dup = YES;
+            if (dup) continue;
+            uint32_t h = (s->pc[j] * 2654435761u) >> 17;
+            for (int k = 0; k < 256; k++, h = (h + 1) & (N - 1)) {
+                if (pc[h] && pc[h] != s->pc[j]) continue;
+                pc[h] = s->pc[j]; sum[h] += v;
+                break;
+            }
+        }
+    }
+    NSMutableString *m = [NSMutableString string];
+    for (int k = 1; k <= 240; k++) {
+        int best = -1; int64_t bv = 4 << 20;
+        for (int i = 0; i < N; i++) if (sum[i] > bv) { bv = sum[i]; best = i; }
+        if (best >= 0) { [m appendFormat:@" %x=%.0f", pc[best], MB(bv)]; sum[best] = 0; }
+        if (m.length && (best < 0 || k % 20 == 0)) { LogLine(@"RAMCT %d>%@", no, m); [m setString:@""]; }
+        if (best < 0) break;
+    }
 }
 static void MemDump(double foot, double avail) {
     static int no = 0;
@@ -304,6 +358,8 @@ static void MemDump(double foot, double avail) {
         else
             LogLine(@"RAMCT %d| %.1f MB x%u %s%s%s", no, MB(bv), s->n, best ? kMemKind[s->kind] : "khac", s->aux ? "(file)" : "", buf);
     }
+    LogLine(@"RAMCT %d: heap Metal (dang dung/kich thuoc MB):%@", no, MemHeaps());
+    MemByFunc(no);
     // Hai so nay cham hon va co the khoa bo cap phat mot luc, nen ghi sau cung
     LogLine(@"RAMCT %d: vung nho:%@", no, MemRegions());
     malloc_statistics_t st = {0};
