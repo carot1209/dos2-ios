@@ -8,6 +8,7 @@
 //
 // Khi mot luong dang bi dung thi KHONG duoc malloc, khoa, ghi log... (luong do co the dang giu khoa) - chi goi mach va doc nho.
 #import "DOS2Cpu.h"
+#include <mach/mach_time.h>
 #include <mach-o/dyld.h>
 #include <mach-o/getsect.h>
 #include <os/lock.h>
