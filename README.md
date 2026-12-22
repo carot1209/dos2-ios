@@ -5,9 +5,12 @@ Dylib vá On-Demand Resources (ODR) để chạy bản iPad của Divinity: Orig
 - Ép `NSBundleResourceRequest` luôn báo thành công.
 - Chuyển hướng file `<app>/Data/...` sang `<Documents>/Data/...` nếu file không có trong app.
 - Báo dung lượng trống giả để qua bước kiểm tra của game.
+- Đồ hoạ, độ phân giải và khoá FPS chỉnh trong Cài đặt iOS (v3.11, `src/DOS2Engine.h`, chỉ cho bản 3.6.72 build 4530).
 - Ghi log ra `Documents/dos2odr.log` (tiền tố `[DOS2ODR]` trong syslog).
 
 Build: GitHub Actions → tab **Actions** → workflow `build-dylib` → tải artifact `DOS2ODR`.
-Chèn: Sideloadly → Advanced options → Inject dylibs/frameworks → chọn `DOS2ODR.dylib`.
+Đóng IPA: `python tools/va_ipa.py --dylib DOS2ODR.dylib` (vá file chạy, cập nhật menu Cài đặt, đóng IPA), rồi cài đè bằng iloader.
 
-Công tắc (Cài đặt iOS → Divinity 2): `odr_bypass`, `fake_free_space`, `odr_log`.
+Công tắc chính (Cài đặt iOS → Divinity 2): `odr_bypass`, `fake_free_space`, `odr_log`, `gfx_preset`, `gfx_scale`, `gfx_fps`, `gfx_thermal_cap`.
+
+Repo chỉ chứa mã, không chứa dữ liệu hay file chạy của game.

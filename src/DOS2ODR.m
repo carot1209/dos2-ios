@@ -3,7 +3,8 @@
 //  2. Chuyển hướng file: nếu game mở <app>/Data/... mà file không có trong app,
 //     thì lấy từ <Documents>/Data/... (bạn chép dữ liệu vào đó qua app Tệp).
 //  3. Báo dung lượng trống giả (để qua bước kiểm tra "needs at least X GB").
-//  4. Ghi log ra <Documents>/dos2odr.log và syslog (tiền tố [DOS2ODR]).
+//  4. Do hoa, do phan giai, khoa FPS: xem DOS2Engine.h (v3.11).
+//  5. Ghi log ra <Documents>/dos2odr.log và syslog (tiền tố [DOS2ODR]).
 // Các công tắc nằm trong Cài đặt iOS -> Divinity 2.
 
 #import <Foundation/Foundation.h>
@@ -13,6 +14,7 @@
 #include <string.h>
 #include <stdarg.h>
 #include <unistd.h>
+#include <errno.h>
 #include <dirent.h>
 #include <sys/stat.h>
 #include <sys/mount.h>
@@ -22,7 +24,7 @@
 #include "fishhook.h"
 #include <CoreGraphics/CGGeometry.h>
 #include <objc/message.h>
-#import "DOS2FPSLimiter.h"
+#import "DOS2Engine.h"
 
 static char gBD[1024];   // <bundle>/Data
 static size_t gBDlen = 0;
@@ -30,7 +32,7 @@ static char gDD[1024];   // <Documents>/Data
 static FILE *gLog = NULL;
 static dispatch_queue_t gLogQ;
 static BOOL gFakeFree = YES;
-static BOOL gLogFiles = YES;
+static BOOL gLogFiles = NO;    // ghi tung file game mo (rat nhieu dong, chi bat khi go loi)
 static NSMutableSet *gSeen;
 static os_unfair_lock gSeenLock = OS_UNFAIR_LOCK_INIT;
 
@@ -42,7 +44,6 @@ static int (*orig_access)(const char *, int);
 static DIR *(*orig_opendir)(const char *);
 static int (*orig_statfs)(const char *, struct statfs *);
 
-static void LogLine(NSString *fmt, ...) NS_FORMAT_FUNCTION(1, 2);
 static void LogLine(NSString *fmt, ...) {
     va_list ap; va_start(ap, fmt);
     NSString *s = [[NSString alloc] initWithFormat:fmt arguments:ap];
@@ -109,10 +110,19 @@ static FILE *my_fopen(const char *path, const char *mode) {
     return orig_fopen(p, mode);
 }
 static int my_stat(const char *path, struct stat *st) {
-    char buf[1024]; int r;
-    const char *p = Redirect(path, buf, sizeof buf, &r);
-    Note("stat", path, p, r);
-    return orig_stat(p, st);
+    // Engine stat hang chuc nghin file roi truoc khi tim trong .pak -> hoi app truoc, chi hoi Documents khi thieu
+    int ret = orig_stat(path, st), r = 0;
+    char buf[1024]; const char *p = path;
+    if (ret != 0) {
+        size_t pl = BundlePrefix(path);
+        if (pl) {
+            int e = errno;
+            snprintf(buf, sizeof buf, "%s%s", gDD, path + pl);
+            if (orig_stat(buf, st) == 0) { ret = 0; r = 1; p = buf; } else errno = e;
+        }
+    }
+    if (gLogFiles) { int e = errno; Note("stat", path, p, r); errno = e; }
+    return ret;
 }
 static int my_lstat(const char *path, struct stat *st) {
     char buf[1024]; int r;
@@ -421,87 +431,12 @@ static id h_enum(id self, SEL _cmd, NSURL *url, NSArray *keys, NSUInteger opts, 
 }
 
 
-// ---------- v3.8: ep do phan giai / khoa FPS trong graphicSettings.lsx ----------
-// Game ghi de file nay khi thoat, nen moi lan khoi dong (truoc khi engine doc) ta ghi lai gia tri da chon.
-static NSString *SetCfg(NSString *xml, NSString *key, long val, int *hits) {
-    NSString *pat = [NSString stringWithFormat:@"(value=\"%@\" type=\"22\" />\\s*<attribute id=\"Type\" value=\"\\d+\" type=\"5\" />\\s*<attribute id=\"Value\" value=\")[^\"]*(\")", key];
-    NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:pat options:0 error:nil];
-    NSUInteger n = [re numberOfMatchesInString:xml options:0 range:NSMakeRange(0, xml.length)];
-    if (n != 1) { LogLine(@"GFX: khong thay khoa %@", key); return xml; }
-    (*hits)++;
-    return [re stringByReplacingMatchesInString:xml options:0 range:NSMakeRange(0, xml.length)
-                                   withTemplate:[NSString stringWithFormat:@"$1%ld$2", val]];
-}
-// v3.9: tung hieu ung rieng. Gia tri trong Cai dat: 0 = de game tu chon (khong dong vao),
-// voi cong tac: 1 = bat, 2 = tat; voi muc: n>0 -> ghi (n-1).
-static const char *kGfxToggles[][2] = {
-    {"gfx_shadows", "ShadowsEnabled"}, {"gfx_pointshadows", "PointLightShadowsEnabled"},
-    {"gfx_ssao", "SSAOEnabled"}, {"gfx_dof", "DOFEnabled"}, {"gfx_bloom", "BloomEnabled"},
-    {"gfx_godrays", "GodRaysEnabled"}, {"gfx_lensflare", "LensFlareEnabled"},
-    {"gfx_motionblur", "MotionBlurEnabled"}, {"gfx_cloth", "ClothGPUAcceleration"},
-};
-static const char *kGfxLevels[][2] = {
-    {"gfx_shadowq", "ShadowQuality"}, {"gfx_texture", "TextureDetail"}, {"gfx_model", "ModelDetail"},
-    {"gfx_lighting", "LightingDetail"}, {"gfx_aa", "AntiAliasing"}, {"gfx_filter", "TextureFiltering"},
-};
-static void ApplyGraphics(NSString *docs, NSUserDefaults *ud) {
-    long pct = [ud integerForKey:@"gfx_scale"], fps = [ud integerForKey:@"gfx_fps"];
-    NSMutableArray *edits = [NSMutableArray array];   // @[key, value]
-    for (size_t i = 0; i < sizeof(kGfxToggles)/sizeof(kGfxToggles[0]); i++) {
-        long v = [ud integerForKey:@(kGfxToggles[i][0])];
-        if (v == 1 || v == 2) [edits addObject:@[@(kGfxToggles[i][1]), @(v == 1 ? 1 : 0)]];
-    }
-    for (size_t i = 0; i < sizeof(kGfxLevels)/sizeof(kGfxLevels[0]); i++) {
-        long v = [ud integerForKey:@(kGfxLevels[i][0])];
-        if (v > 0) [edits addObject:@[@(kGfxLevels[i][1]), @(v - 1)]];
-    }
-    if (pct <= 0 && fps <= 0 && !edits.count) { LogLine(@"GFX: tat (giu nguyen graphicSettings.lsx)"); return; }
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSMutableArray *found = [NSMutableArray array];
-    NSDirectoryEnumerator *en = [fm enumeratorAtPath:docs];
-    for (NSString *rel in en) {
-        if (en.level > 4) { [en skipDescendants]; continue; }
-        if ([rel hasPrefix:@"Data"] || [rel hasPrefix:@"ODR"] || [rel hasPrefix:@".Trash"]) { [en skipDescendants]; continue; }
-        if ([rel.lastPathComponent isEqualToString:@"graphicSettings.lsx"]) [found addObject:[docs stringByAppendingPathComponent:rel]];
-    }
-    if (!found.count) { LogLine(@"GFX: chua co graphicSettings.lsx (game se tao, lan mo sau moi ap dung)"); return; }
-    long W = 0, H = 0;
-    if (pct > 0) {
-        // 100% = 1920 diem anh chieu ngang (muc game tu chon), chieu doc theo ti le man hinh that
-        // Ho tro cac muc kDOS2ResScales (100%, 75%, 60%, 50%, 40%, 33%) va 67%
-        float scale = (float)pct / 100.0f;
-        for (int i = 0; i < kDOS2ResScaleCount; i++) {
-            if (fabsf(kDOS2ResScales[i] - scale) < 0.006f) { scale = kDOS2ResScales[i]; break; }
-        }
-        Class sc = objc_getClass("UIScreen");
-        id scr = sc ? ((id (*)(id, SEL))objc_msgSend)(sc, sel_registerName("mainScreen")) : nil;
-        CGRect nb = scr ? ((CGRect (*)(id, SEL))objc_msgSend)(scr, sel_registerName("nativeBounds")) : (CGRect){{0,0},{0,0}};
-        double lw = MAX(nb.size.width, nb.size.height), lh = MIN(nb.size.width, nb.size.height);
-        double aspect = (lw > 0 && lh > 0) ? lw / lh : 1920.0 / 888.0;
-        W = ((long)(1920.0 * scale)) & ~1L;
-        H = ((long)(W / aspect + 0.5)) & ~1L;
-    }
-    for (NSString *path in found) {
-        NSString *xml = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
-        if (!xml) continue;
-        int hits = 0;
-        NSMutableString *desc = [NSMutableString string];
-        if (pct > 0) { xml = SetCfg(xml, @"ScreenWidth", W, &hits); xml = SetCfg(xml, @"ScreenHeight", H, &hits); }
-        if (fps > 0) { xml = SetCfg(xml, @"FrameCapEnabled", 1, &hits); xml = SetCfg(xml, @"FrameCapFPS", fps, &hits); }
-        for (NSArray *e in edits) {
-            xml = SetCfg(xml, e[0], [e[1] longValue], &hits);
-            [desc appendFormat:@" %@=%@", e[0], e[1]];
-        }
-        BOOL ok = [xml writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
-        LogLine(@"GFX: %@ -> %ldx%ld (%ld%%), FPS %ld,%@ | %d khoa, ghi=%d", [path substringFromIndex:docs.length], W, H, pct, fps, desc, hits, ok);
-    }
-}
-
 // ---------- v3.8: dem FPS (dem so lan CAMetalLayer nextDrawable) + nhan tren man hinh ----------
 static volatile int gFrames = 0;
 static IMP orig_nextDrawable;
 static id gFpsLabel;
-static int gFpsTicks = 0;
+static double gWinTime = 0, gWinMin = 0;   // cua so 10 giay
+static int gWinFrames = 0, gWinN = 0, gTicks = 0;
 static id h_nextDrawable(id self, SEL _cmd) {
     __atomic_add_fetch(&gFrames, 1, __ATOMIC_RELAXED);
     return ((id (*)(id, SEL))orig_nextDrawable)(self, _cmd);
@@ -509,7 +444,21 @@ static id h_nextDrawable(id self, SEL _cmd) {
 #define MSG(T, ...) ((T)objc_msgSend)(__VA_ARGS__)
 static void FpsTick(BOOL show) {
     int f = __atomic_exchange_n(&gFrames, 0, __ATOMIC_RELAXED);
-    if (++gFpsTicks % 10 == 0) LogLine(@"FPS: %d", f);
+    static CFTimeInterval last = 0;
+    CFTimeInterval now = CACurrentMediaTime(), dt = now - last;
+    last = now;
+    NSProcessInfoThermalState heat = [NSProcessInfo processInfo].thermalState;
+    UpdateFpsCap(heat);
+    if (++gTicks == 20) LogGfxReadback();
+    if (dt > 0.5 && dt < 3.0) {                  // bo qua luc app bi treo nen / luong chinh ban nap man
+        double fps = f / dt;
+        if (gWinN == 0 || fps < gWinMin) gWinMin = fps;
+        gWinFrames += f; gWinTime += dt; gWinN++;
+    }
+    if (gWinN >= 10) {
+        LogLine(@"FPS 10s: tb=%.1f thap=%.0f khoa=%d nhiet=%s", gWinFrames / gWinTime, gWinMin, gCapNow, ThermalName(heat));
+        gWinN = 0; gWinFrames = 0; gWinTime = 0;
+    }
     if (!show) return;
     id app = MSG(id (*)(id, SEL), (id)objc_getClass("UIApplication"), sel_registerName("sharedApplication"));
     NSArray *wins = app ? MSG(NSArray *(*)(id, SEL), app, sel_registerName("windows")) : nil;
@@ -647,21 +596,17 @@ static void MoveRootPaks(NSString *docs) {
 __attribute__((constructor)) static void DOS2ODRInit(void) {
     @autoreleasepool {
         NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-        [ud registerDefaults:@{ @"odr_bypass": @YES, @"fake_free_space": @YES, @"odr_log": @YES, @"odr_auto_empty": @YES, @"odr_preinstall": @YES, @"gfx_scale": @0, @"gfx_fps": @0, @"gfx_show_fps": @NO, @"gfx_thermal_cap": @YES }];
+        [ud registerDefaults:@{ @"odr_bypass": @YES, @"fake_free_space": @YES, @"odr_log": @YES, @"odr_auto_empty": @YES, @"odr_preinstall": @YES, @"odr_log_files": @NO, @"gfx_preset": @NO, @"gfx_scale": @0, @"gfx_fps": @0, @"gfx_show_fps": @NO, @"gfx_thermal_cap": @YES }];
         gFakeFree = [ud boolForKey:@"fake_free_space"];
-        gLogFiles = [ud boolForKey:@"odr_log"];
+        BOOL logOn = [ud boolForKey:@"odr_log"];
+        gLogFiles = logOn && [ud boolForKey:@"odr_log_files"];
         gSeen = [NSMutableSet set];
         gLogQ = dispatch_queue_create("dos2odr.log", DISPATCH_QUEUE_SERIAL);
 
         NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
         NSString *docData = [docs stringByAppendingPathComponent:@"Data"];
         [[NSFileManager defaultManager] createDirectoryAtPath:docData withIntermediateDirectories:YES attributes:nil error:nil];
-        if (gLogFiles) {
-            const char *lp = [docs stringByAppendingPathComponent:@"dos2odr.log"].fileSystemRepresentation;
-            FILE *trunc = fopen(lp, "w");
-            if (trunc) fclose(trunc);
-            gLog = fopen(lp, "a");
-        }
+        if (logOn) gLog = fopen([docs stringByAppendingPathComponent:@"dos2odr.log"].fileSystemRepresentation, "w");
 
         NSString *bundleData = [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:@"Data"];
         strlcpy(gBD, bundleData.fileSystemRepresentation, sizeof gBD);
@@ -685,23 +630,7 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
         if ([ud boolForKey:@"clear_on_demand_resources_on_start"])
             LogLine(@"CANH BAO: 'Clear on demand resources at start' dang BAT -> game se xoa Documents/Data sau khi khoi dong. Hay TAT no.");
         @try { StartFpsCounter([ud boolForKey:@"gfx_show_fps"]); } @catch (NSException *ex) { }
-        long targetFps = [ud integerForKey:@"gfx_fps"];
-        gDOS2TargetFPS = (targetFps > 0) ? (int)targetFps : 30;
-        gDOS2AutoThermalCap = [ud boolForKey:@"gfx_thermal_cap"];
-        [[NSNotificationCenter defaultCenter] addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
-            (void)note;
-            NSUserDefaults *u = [NSUserDefaults standardUserDefaults];
-            long f = [u integerForKey:@"gfx_fps"];
-            int nf = (f > 0) ? (int)f : 30;
-            BOOL nt = [u boolForKey:@"gfx_thermal_cap"];
-            if (nf != gDOS2TargetFPS || nt != gDOS2AutoThermalCap) {
-                gDOS2TargetFPS = nf;
-                gDOS2AutoThermalCap = nt;
-                DOS2V310Log([NSString stringWithFormat:@"Config updated -> targetFPS=%d autoThermalCap=%d", gDOS2TargetFPS, gDOS2AutoThermalCap]);
-            }
-        }];
-        @try { DOS2InstallV310Hooks(); } @catch (NSException *ex) { LogLine(@"V310 hook loi: %@", ex.reason); }
-        @try { ApplyGraphics(docs, ud); } @catch (NSException *ex) { LogLine(@"GFX loi: %@", ex.reason); }
+        @try { InstallEngineHooks(); } @catch (NSException *ex) { LogLine(@"ENGINE loi: %@", ex.reason); }
         @try { MoveRootPaks(docs); } @catch (NSException *ex) { LogLine(@"MoveRootPaks loi: %@", ex.reason); }
         if ([ud boolForKey:@"odr_preinstall"]) {
             @try { PreinstallTags(docs); }
@@ -732,7 +661,7 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
             orig_itemattr = Swz([NSFileManager class], @selector(attributesOfItemAtPath:error:), (IMP)h_itemattr);
             orig_enum = Swz([NSFileManager class], @selector(enumeratorAtURL:includingPropertiesForKeys:options:errorHandler:), (IMP)h_enum);
         }
-        LogLine(@"Loaded v3.10. odr_bypass=%d fake_free=%d log=%d auto_empty=%d target_fps=%d thermal_cap=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty, gDOS2TargetFPS, gDOS2AutoThermalCap);
+        LogLine(@"Loaded v3.11. odr_bypass=%d fake_free=%d log_tung_file=%d auto_empty=%d fps=%d ha_khi_nong=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty, gFpsWant, gThermalCap);
         LogLine(@"ODR dir   = %@", gOdrDir);
         LogLine(@"bundle Data = %s", gBD);
         LogLine(@"docs   Data = %s", gDD);
