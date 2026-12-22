@@ -10,11 +10,12 @@ Dylib vá On-Demand Resources (ODR) để chạy bản iPad của Divinity: Orig
 - Đo GPU/RAM, bật tắt hiệu ứng ngay khi đang chơi, tự đo chi phí từng hiệu ứng (v3.12, `src/DOS2Gpu.h`).
 - Đo RAM theo từng đoạn mã và từng loại bộ nhớ đồ hoạ (v3.13, `src/DOS2Mem.h`), bỏ qua Game Center lúc mở game (v3.13, `src/DOS2GameCenter.h`).
 - Không giữ sẵn 245 MB RAM đồ hoạ, cấp từng khối 16 MB khi cần (v3.14, `src/DOS2Heap.h`).
+- Đưa dữ liệu lớn của engine sang bộ nhớ có file tạm phía sau, không tính vào hạn mức RAM của iOS (v3.15, `src/DOS2Swap.h`).
 - Ghi log ra `Documents/dos2odr.log` (tiền tố `[DOS2ODR]` trong syslog).
 
 Build: GitHub Actions → tab **Actions** → workflow `build-dylib` → tải artifact `DOS2ODR`.
 Đóng IPA: `python tools/va_ipa.py --dylib DOS2ODR.dylib` (vá file chạy, cập nhật menu Cài đặt, đóng IPA), rồi cài đè bằng iloader.
 
-Công tắc chính (Cài đặt iOS → Divinity 2): `odr_bypass`, `fake_free_space`, `odr_log`, `gfx_preset`, `gfx_scale`, `gfx_fps`, `gfx_thermal_cap`, `gfx_server_fps`, `gfx_bench`, `mem_trace`, `gc_skip`, `gfx_heap_grow`.
+Công tắc chính (Cài đặt iOS → Divinity 2): `odr_bypass`, `fake_free_space`, `odr_log`, `gfx_preset`, `gfx_scale`, `gfx_fps`, `gfx_thermal_cap`, `gfx_server_fps`, `gfx_bench`, `mem_trace`, `gc_skip`, `gfx_heap_grow`, `mem_swap`.
 
 Repo chỉ chứa mã, không chứa dữ liệu hay file chạy của game.

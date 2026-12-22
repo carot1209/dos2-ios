@@ -9,6 +9,7 @@
 //    hoac sap het. Ghi ngay luc do, vi iOS tat game khi het RAM ma khong bao truoc.
 #import "DOS2Engine.h"
 #import "DOS2Heap.h"
+#import "DOS2Swap.h"
 #include "fishhook.h"
 #include <dlfcn.h>
 #include <mach/mach.h>
@@ -24,8 +25,9 @@
 #define kMemBuckets 16384                // x 8 o moi ngan
 #define kMemSites  8192
 #define kMemDepth  10
-enum { MK_MALLOC, MK_MMAP, MK_TEX, MK_BUF, MK_HEAP, MK_TEXHEAP, MK_COUNT };
-static const char *const kMemKind[MK_COUNT] = { "malloc", "mmap", "texture", "buffer", "heap", "tex-trong-heap" };
+enum { MK_MALLOC, MK_MMAP, MK_TEX, MK_BUF, MK_HEAP, MK_TEXHEAP, MK_SWAP, MK_COUNT };
+static BOOL gMemOn = NO;                 // co do hay khong (cac ham thay the con dung cho DOS2Swap.h)
+static const char *const kMemKind[MK_COUNT] = { "malloc", "mmap", "texture", "buffer", "heap", "tex-trong-heap", "file-tam" };
 
 typedef struct { uintptr_t p; uint32_t w, site; } MemSlot;
 typedef struct { uint64_t hash; int64_t live; uint32_t n, aux; uint8_t kind, depth; uint32_t pc[kMemDepth]; } MemSite;
@@ -92,7 +94,7 @@ static __attribute__((noinline)) void MemAdd(void *ptr, size_t w, int kind, uint
 }
 // Phai goi TRUOC khi tra bo nho that, neu khong luong khac co the nhan lai dung dia chi do
 static inline void MemDel(void *ptr, int kind) {
-    if (!ptr) return;
+    if (!ptr || !gMemOn) return;
     MemSlot *b = MemBucket((uintptr_t)ptr);
     for (int i = 0; i < 8; i++) {
         if (__atomic_load_n(&b[i].p, __ATOMIC_ACQUIRE) != (uintptr_t)ptr) continue;
@@ -104,13 +106,15 @@ static inline void MemDel(void *ptr, int kind) {
         return;
     }
 }
-static inline __attribute__((always_inline)) void MemNote(void *p, size_t n) {
-    if (n >= kMemStep) { MemAdd(p, n, MK_MALLOC, 0); return; }
+static inline __attribute__((always_inline)) void MemNoteAs(void *p, size_t n, int kind) {
+    if (!gMemOn) return;
+    if (n >= kMemStep) { MemAdd(p, n, kind, 0); return; }
     if ((tMemLeft -= (int64_t)(n < 16 ? 16 : n)) > 0) return;
     tMemRnd = tMemRnd * 1664525u + 1013904223u;                               // lech ngau nhien 50-150%, tranh trung nhip
     tMemLeft += kMemStep / 2 + (tMemRnd >> 16);                               // cong don phan du, neu khong tong bi thap
-    MemAdd(p, kMemStep, MK_MALLOC, 0);
+    MemAdd(p, kMemStep, kind, 0);
 }
+static inline __attribute__((always_inline)) void MemNote(void *p, size_t n) { MemNoteAs(p, n, MK_MALLOC); }
 
 // ---------- Ham cap phat ----------
 static void *(*o_malloc)(size_t), *(*o_calloc)(size_t, size_t), *(*o_realloc)(void *, size_t);
@@ -122,25 +126,41 @@ static int (*o_munmap)(void *, size_t);
 static kern_return_t (*o_vmalloc)(vm_map_t, vm_address_t *, vm_size_t, int);
 static kern_return_t (*o_vmdealloc)(vm_map_t, vm_address_t, vm_size_t);
 
-static void *m_malloc(size_t n) { void *p = o_malloc(n); MemNote(p, n); return p; }
+static size_t (*o_msize)(const void *);
+static void *m_malloc(size_t n) {
+    if (SwapWants((uintptr_t)__builtin_return_address(0), n)) {
+        void *q = SwapAlloc(n);
+        if (q) { MemNoteAs(q, n, MK_SWAP); return q; }
+    }
+    void *p = o_malloc(n); MemNote(p, n); return p;
+}
+static size_t m_msize(const void *p) { return SwapOwns(p) ? SwapSize(p) : o_msize(p); }
+#define SWAP_FREE(p) do { if (SwapOwns(p)) { MemDel(p, MK_SWAP); SwapFree(p); return; } } while (0)
 static void *m_calloc(size_t a, size_t n) { void *p = o_calloc(a, n); if (p) MemNote(p, a * n); return p; }
-static void *m_realloc(void *q, size_t n) { MemDel(q, MK_MALLOC); void *p = o_realloc(q, n); if (p) MemNote(p, n); return p; }
-static void m_free(void *p) { MemDel(p, MK_MALLOC); o_free(p); }
+static void *m_realloc(void *q, size_t n) {
+    if (q && SwapOwns(q)) {
+        MemDel(q, MK_SWAP);
+        void *r = SwapRealloc(q, n);
+        if (r) MemNoteAs(r, n, SwapOwns(r) ? MK_SWAP : MK_MALLOC);
+        return r;
+    }
+    MemDel(q, MK_MALLOC); void *p = o_realloc(q, n); if (p) MemNote(p, n); return p; }
+static void m_free(void *p) { SWAP_FREE(p); MemDel(p, MK_MALLOC); o_free(p); }
 static int m_memalign(void **out, size_t al, size_t n) { int r = o_memalign(out, al, n); if (r == 0) MemNote(*out, n); return r; }
 static void *m_new(size_t n) { void *p = o_new(n); MemNote(p, n); return p; }
 static void *m_newa(size_t n) { void *p = o_newa(n); MemNote(p, n); return p; }
 static void *m_newan(size_t n, const void *t) { void *p = o_newan(n, t); if (p) MemNote(p, n); return p; }
-static void m_del(void *p) { MemDel(p, MK_MALLOC); o_del(p); }
-static void m_dela(void *p) { MemDel(p, MK_MALLOC); o_dela(p); }
+static void m_del(void *p) { SWAP_FREE(p); MemDel(p, MK_MALLOC); o_del(p); }
+static void m_dela(void *p) { SWAP_FREE(p); MemDel(p, MK_MALLOC); o_dela(p); }
 static void *m_mmap(void *a, size_t n, int pr, int fl, int fd, off_t off) {
     void *p = o_mmap(a, n, pr, fl, fd, off);
-    if (p != MAP_FAILED) MemAdd(p, n, MK_MMAP, fd >= 0 && !(fl & MAP_ANON));  // aux 1 = anh xa file (khong tinh vao RAM)
+    if (p != MAP_FAILED && gMemOn) MemAdd(p, n, MK_MMAP, fd >= 0 && !(fl & MAP_ANON));  // aux 1 = anh xa file (khong tinh vao RAM)
     return p;
 }
 static int m_munmap(void *p, size_t n) { MemDel(p, MK_MMAP); return o_munmap(p, n); }
 static kern_return_t m_vmalloc(vm_map_t t, vm_address_t *a, vm_size_t n, int fl) {
     kern_return_t r = o_vmalloc(t, a, n, fl);
-    if (r == KERN_SUCCESS) MemAdd((void *)*a, n, MK_MMAP, 0);
+    if (r == KERN_SUCCESS && gMemOn) MemAdd((void *)*a, n, MK_MMAP, 0);
     return r;
 }
 static kern_return_t m_vmdealloc(vm_map_t t, vm_address_t a, vm_size_t n) { MemDel((void *)a, MK_MMAP); return o_vmdealloc(t, a, n); }
@@ -155,6 +175,7 @@ static BOOL InstallAllocHooks(void) {
         {"_ZnamRKSt9nothrow_t", (void *)m_newan, (void **)&o_newan},
         {"_ZdlPv", (void *)m_del, (void **)&o_del}, {"_ZdaPv", (void *)m_dela, (void **)&o_dela},
         {"mmap", (void *)m_mmap, (void **)&o_mmap}, {"munmap", (void *)m_munmap, (void **)&o_munmap},
+        {"malloc_size", (void *)m_msize, (void **)&o_msize},
         {"vm_allocate", (void *)m_vmalloc, (void **)&o_vmalloc}, {"vm_deallocate", (void *)m_vmdealloc, (void **)&o_vmdealloc},
     };
     enum { N = sizeof h / sizeof h[0] };
@@ -272,7 +293,7 @@ static NSString *MemRegions(void) {
     for (int guard = 0; guard < 60000; guard++) {
         vm_region_submap_info_data_64_t in; mach_msg_type_number_t c = VM_REGION_SUBMAP_INFO_COUNT_64;
         if (vm_region_recurse_64(mach_task_self(), &a, &sz, &depth, (vm_region_recurse_info_t)&in, &c) != KERN_SUCCESS) break;
-        if (!in.is_submap) {
+        if (!in.is_submap && !SwapOwns((void *)a)) {
             unsigned t = in.user_tag & 255;
             uint64_t w = ((uint64_t)in.pages_dirtied + in.pages_swapped_out) * vm_kernel_page_size;
             dirty[t] += w;
@@ -312,7 +333,7 @@ static void MemByFunc(int no) {
     for (int i = 1; i < kMemSites; i++) {
         MemSite *s = &gMemSite[i];
         int64_t v = __atomic_load_n(&s->live, __ATOMIC_RELAXED);
-        if (v <= 0 || s->kind != MK_MALLOC) continue;
+        if (v <= 0 || (s->kind != MK_MALLOC && s->kind != MK_SWAP)) continue;
         for (int j = 0; j < s->depth; j++) {
             BOOL dup = NO;                                                    // ham de quy chi tinh mot lan
             for (int k = 0; k < j; k++) if (s->pc[k] == s->pc[j]) dup = YES;
@@ -358,6 +379,9 @@ static void MemDump(double foot, double avail) {
         else
             LogLine(@"RAMCT %d| %.1f MB x%u %s%s%s", no, MB(bv), s->n, best ? kMemKind[s->kind] : "khac", s->aux ? "(file)" : "", buf);
     }
+    double sr = 0, sd = 0;
+    if (gSwapOn) SwapResident(&sr, &sd);
+    LogLine(@"RAMCT %d: file tam: game dung %.0f MB, da mo %zu MB, dang nam trong RAM %.0f MB, chua luu ra file %.0f MB%s", no, MB(gSwLive), gSwMapped >> 20, sr, sd, gSwFull ? ", HET CHO" : "");
     LogLine(@"RAMCT %d: heap Metal (dang dung/kich thuoc MB):%@", no, MemHeaps());
     MemByFunc(no);
     // Hai so nay cham hon va co the khoa bo cap phat mot luc, nen ghi sau cung
@@ -376,7 +400,7 @@ static void *MemWatch(void *arg) {
             double f = MemFootprint(), av = MB(os_proc_available_memory());
             if (fabs(f - shown) >= 40) {
                 shown = f;
-                LogLine(@"RAM: %.0f MB (con %.0f) Metal %.0f malloc~%.0f mmap %.0f", f, av, MemMetal(), MB(gMemKindLive[MK_MALLOC]), MB(gMemKindLive[MK_MMAP]));
+                LogLine(@"RAM: %.0f MB (con %.0f) Metal %.0f malloc~%.0f mmap %.0f file-tam %.0f", f, av, MemMetal(), MB(gMemKindLive[MK_MALLOC]), MB(gMemKindLive[MK_MMAP]), MB(gSwLive));
             }
             if (f < dumped - 400) { dumped = f; lowMark = 1e9; }              // da tra RAM (ve menu): cho phep chup lai
             BOOL low = av < 200 && av < lowMark - 50;
@@ -400,8 +424,23 @@ static void StartMemTrace(void) {
     }
     if (!gMemTextHi) return;
     InstallMetalHooks();
-    BOOL ok = InstallAllocHooks();
+    gMemOn = YES;
+    BOOL ok = o_malloc ? YES : InstallAllocHooks();                          // DOS2Swap co the da gan roi
     pthread_t th;
     if (pthread_create(&th, NULL, MemWatch, NULL) == 0) pthread_detach(th);
     LogLine(@"RAM: bat dau do chi tiet (cap phat=%d, Metal=%d)", ok, o_mtex != NULL);
+}
+
+// Goi TRUOC StartMemTrace. gSwRetEngine/gSwRetLevel la dia chi ngay sau lenh "bl malloc" trong file chay.
+static void InstallSwap(NSString *dir) {
+    if (!gEngineOK) return;
+    if (!gSwRetEngine) {
+        if (CodeAt(0x10083e7c8) != 0xf90007e0 || CodeAt(0x1008a5638) != 0x14000002) { LogLine(@"SWAP: ma lenh khong khop, khong dung"); return; }
+        gSwRetEngine = 0x10083e7c8 + (uintptr_t)gSlide;
+        gSwRetLevel = 0x1008a5638 + (uintptr_t)gSlide;
+    }
+    if (!SwapInit(dir)) return;
+    if (!InstallAllocHooks()) { LogLine(@"SWAP: khong gan duoc ham cap phat, khong dung"); return; }
+    gSwapOn = YES;
+    LogLine(@"SWAP: da bat, du lieu lon cua game nam o file tam");
 }
