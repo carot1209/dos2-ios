@@ -38,7 +38,6 @@ static int Hold(id<MTLCommandQueue> q, id<MTLCommandBuffer> (*mk)(id<MTLCommandQ
     dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(sec * NSEC_PER_SEC)));
     @synchronized (keep) { return got; }
 }
-static BOOL Settle(int32_t want) { for (int i = 0; i < 300 && __atomic_load_n(&gDynIn, __ATOMIC_RELAXED) != want; i++) usleep(10000); return gDynIn == want; }
 static int FreeLoadSlots(void) { int n = 0; while (n < 100 && dispatch_semaphore_wait(gLoadSem, DISPATCH_TIME_NOW) == 0) n++; for (int i = 0; i < n; i++) dispatch_semaphore_signal(gLoadSem); return n; }
 
 int main(void) {
@@ -61,14 +60,14 @@ int main(void) {
         CHECK(gBigQ == NULL && other, "hang doi khac khong bi doi");
         id<MTLCommandQueue> q = EngineQueue(dev);
         CHECK(gBigQ == (__bridge void *)q, "nhan ra hang doi chinh");
-        CHECK([gOut containsString:@"32 -> 512"], "co ghi log");
+        CHECK([gOut containsString:@"32 -> 256"], "co ghi log");
         @autoreleasepool { (void)DynCB(q); gRetDyn = gRaSeen; (void)MeshCB(q); gRetMesh = gRaSeen; (void)TexCB(q); gRetTex = gRaSeen; (void)DynBuf(dev, 16); gRetDynBuf = gRaSeen; }
         CHECK(gRetDyn && gRetMesh && gRetTex && gRetDynBuf && gRetDyn != gRetMesh && gRetMesh != gRetTex, "phan biet duoc cac noi goi");
 
         // ---- lenh trong khung hinh: khong bi chan ----
         NSMutableArray *k = [NSMutableArray array];
-        int n = Hold(q, DynCB, 300, 5, k);
-        CHECK(n == 300 && gDynIn == 300 && gDynInMax == 300, "300 lenh trong khung khong bi chan: %d, dang cho %d", n, gDynIn);
+        gDynN = 0; int n = Hold(q, DynCB, 200, 5, k);
+        CHECK(n == 200 && gDynN == 200, "200 lenh trong khung khong bi chan: %d, dem %lld", n, gDynN);
         // ---- lenh nap: van 32 ----
         NSMutableArray *lk = [NSMutableArray array];
         n = Hold(q, MeshCB, 33, 0.6, lk);
@@ -78,11 +77,16 @@ int main(void) {
         CHECK(n == 32, "tra mot cho thi lenh thu 33 di tiep (%d)", n);
         CHECK(gLoadWaitNs > 300000000, "ghi duoc thoi gian doi: %.0f ms", (double)gLoadWaitNs / 1e6);
         @synchronized (k) { [k removeAllObjects]; } @synchronized (lk) { [lk removeAllObjects]; }
-        CHECK(Settle(0), "bo lenh khong gui: tra het cho (%d)", gDynIn);
+        usleep(200000);
         CHECK(FreeLoadSlots() == 32, "du %d cho nap", FreeLoadSlots());
+
+        n = Hold(q, DynCB, 300, 0.6, k);
+        CHECK(n == 256, "tran moi la %d", n);
+        for (int i = 0; i < 2; i++) { @synchronized (k) { [k removeAllObjects]; } usleep(300000); }
 
         // ---- chep that, nhieu luong cung luc, giong engine ----
         enum { TH = 4, IT = 1500 };
+        InstallGpuTimer(); gDynBytes = 0; uint32_t cb0 = gCbN;
         __block int32_t bad = 0, err = 0; double t0 = CACurrentMediaTime();
         dispatch_group_t g = dispatch_group_create();
         for (int t = 0; t < TH; t++) dispatch_group_async(g, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -103,9 +107,10 @@ int main(void) {
         long to = dispatch_group_wait(g, dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC));
         CHECK(!to, "4 luong x %d lenh chep xong trong %.1f giay, khong ket", IT, CACurrentMediaTime() - t0);
         CHECK(!bad && !err, "du lieu dung (%d sai, %d loi GPU)", bad, err);
-        CHECK(Settle(0) && gDynBytesIn == 0, "tra het: %d lenh, %lld byte", gDynIn, gDynBytesIn);
-        usleep(100000); CHECK(FreeLoadSlots() == 32, "du %d cho nap", FreeLoadSlots());
-        CHECK(gDynBytes >= (int64_t)IT * 4096 && gDynBytes < (int64_t)IT * 4096 * 2, "dem dung dung luong: %lld", gDynBytes);
+        for (int i = 0; i < 200 && gCbIn; i++) usleep(10000);
+        CHECK(gCbIn == 0 && gCbN - cb0 == TH * IT && gCbInMax > 0 && gCbInMax <= 256, "dem lenh: %u gui, con %d, nhieu nhat %d", gCbN - cb0, gCbIn, gCbInMax);
+        CHECK(FreeLoadSlots() == 32, "du %d cho nap", FreeLoadSlots());
+        CHECK(gDynBytes == (int64_t)TH * IT * 4096, "dem dung dung luong: %lld", gDynBytes);
         CHECK(![gOut containsString:@"cho qua"], "khong lan nao phai cho qua");
         QueueTick10(100); (void)DynBuf(dev, 1 << 20); (void)DynCB(q); QueueTick10(110);
         CHECK([gOut containsString:@"HANGDOI 10s: chep"], "co dong HANGDOI 10s");
@@ -113,12 +118,12 @@ int main(void) {
         // ---- chi phi ----
         double c1 = 0, c0 = 0;
         for (int r = 0; r < 20; r++) {
-            @autoreleasepool { double t = CACurrentMediaTime(); for (int i = 0; i < 200; i++) (void)DynCB(q); c1 += CACurrentMediaTime() - t; }
-            Settle(0);
-            @autoreleasepool { void *s = gBigQ; gBigQ = NULL; double t = CACurrentMediaTime(); for (int i = 0; i < 200; i++) (void)DynCB(q); c0 += CACurrentMediaTime() - t; gBigQ = s; }
+            @autoreleasepool { double t = CACurrentMediaTime(); for (int i = 0; i < 100; i++) (void)DynCB(q); c1 += CACurrentMediaTime() - t; }
+            usleep(20000);
+            usleep(20000); @autoreleasepool { void *s = gBigQ; gBigQ = NULL; double t = CACurrentMediaTime(); for (int i = 0; i < 100; i++) (void)DynCB(q); c0 += CACurrentMediaTime() - t; gBigQ = s; }
         }
-        printf("  xin lenh: %.2f us -> %.2f us\n", c0 / 4000 * 1e6, c1 / 4000 * 1e6);
-        CHECK(c1 / 4000 < c0 / 4000 + 10e-6, "khong ton them dang ke");
+        printf("  xin lenh: %.2f us -> %.2f us\n", c0 / 2000 * 1e6, c1 / 2000 * 1e6);
+        CHECK(c1 / 2000 < c0 / 2000 + 5e-6, "khong ton them dang ke");
 
         // ---- uu tien luong phu ----
         CHECK(HookQos(_dyld_get_image_header(0), _dyld_get_image_vmaddr_slide(0)), "da gan QoS");

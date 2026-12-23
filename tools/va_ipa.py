@@ -107,7 +107,7 @@ def patch_plist(path, backup):
         if k == "gfx_thermal_cap":
             out.append(toggle("gfx_heap_grow", "Khong giu san RAM do hoa (tiet kiem RAM)", True))
             out.append(toggle("mem_swap", "Dung file tam thay RAM (cho map nang)", True))
-            out.append(toggle("gpu_queue", "Hang doi GPU lon (bot tut FPS trong tran)", True))
+            out.append(multi("gpu_queue", "Hang doi lenh GPU", ["Mac dinh (256)", "32 (nhu ban goc)", "64", "128", "256", "512"], [0, 32, 64, 128, 256, 512]))
             out.append(toggle("cpu_workers", "Uu tien luong phu (bot khung)", True))
             out.append(NEW["gfx_server_fps"])
             out.append(NEW["gfx_bench"])

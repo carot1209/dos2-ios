@@ -15,9 +15,14 @@ static os_unfair_lock gGpuLock = OS_UNFAIR_LOCK_INIT;
 static double gGpuBusy = 0, gGpuLastEnd = 0;     // giay GPU ban (khong dem trung khi hai lenh chay chong nhau)
 static uint64_t gFrameTotal = 0;                 // chi dung tren luong chinh
 static IMP orig_commit;
+static uint32_t gCbN = 0; static int32_t gCbIn = 0, gCbInMax = 0;   // so lenh da gui, dang cho GPU, nhieu nhat (v3.17)
 
 static void h_commit(id self, SEL _cmd) {
+    __atomic_add_fetch(&gCbN, 1, __ATOMIC_RELAXED);
+    int32_t in = __atomic_add_fetch(&gCbIn, 1, __ATOMIC_RELAXED), top = __atomic_load_n(&gCbInMax, __ATOMIC_RELAXED);
+    while (in > top && !__atomic_compare_exchange_n(&gCbInMax, &top, in, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
     ((void (*)(id, SEL, id))objc_msgSend)(self, sel_registerName("addCompletedHandler:"), ^(id cb) {
+        __atomic_sub_fetch(&gCbIn, 1, __ATOMIC_RELAXED);
         double a = ((double (*)(id, SEL))objc_msgSend)(cb, sel_registerName("GPUStartTime"));
         double b = ((double (*)(id, SEL))objc_msgSend)(cb, sel_registerName("GPUEndTime"));
         if (!(a > 0 && b > a)) return;
