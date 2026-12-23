@@ -646,8 +646,7 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
         gOdrDir = [docs stringByAppendingPathComponent:@"ODR"];
         [[NSFileManager defaultManager] createDirectoryAtPath:gOdrDir withIntermediateDirectories:YES attributes:nil error:nil];
         gAutoEmpty = [ud boolForKey:@"odr_auto_empty"];
-        if ([ud boolForKey:@"clear_on_demand_resources_on_start"])
-            LogLine(@"CANH BAO: 'Clear on demand resources at start' dang BAT -> game se xoa Documents/Data sau khi khoi dong. Hay TAT no.");
+        [ud setBool:NO forKey:@"clear_on_demand_resources_on_start"];   // v3.17: bo muc nay khoi Cai dat, luon tat de khong bao gio xoa Documents/Data
         @try { StartFpsCounter([ud boolForKey:@"gfx_show_fps"]); } @catch (NSException *ex) { }
         [ud setBool:NO forKey:@"gfx_bench"];         // chi do khi nguoi dung bat luc dang choi
         ReadServerConfig();

@@ -96,6 +96,8 @@ def patch_plist(path, backup):
     out = []
     for p in d["PreferenceSpecifiers"]:
         k = p.get("Key")
+        if k == "clear_on_demand_resources_on_start" or p.get("Title") == "Debug":
+            continue                    # bat nham la game xoa sach Documents/Data
         if k in ("gfx_preset", "odr_log_files", "gfx_server_fps", "gfx_bench", "gc_skip", "mem_trace", "gfx_heap_grow", "mem_swap", "cpu_prof", "gpu_queue", "cpu_workers"):
             continue
         if k == "gfx_scale":
