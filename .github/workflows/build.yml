@@ -65,6 +65,7 @@ jobs:
             -framework QuartzCore \
             -framework UIKit \
             -framework CoreHaptics \
+            -framework CoreGraphics \
             -install_name @rpath/DOS2ODR.dylib \
             -o DOS2ODR.dylib src/DOS2ODR.m third_party/fishhook/fishhook.c
           file DOS2ODR.dylib
@@ -83,7 +84,7 @@ jobs:
         run: |
           mkdir -p Pad.app
           xcrun -sdk iphonesimulator clang -arch $(uname -m) -mios-simulator-version-min=14.0 -fobjc-arc -O1 -Wall -Isrc \
-            -framework Foundation -framework UIKit -framework CoreHaptics -framework QuartzCore -o Pad.app/Pad tests/pad_app.m
+            -framework Foundation -framework UIKit -framework CoreHaptics -framework CoreGraphics -framework QuartzCore -o Pad.app/Pad tests/pad_app.m
           plutil -create xml1 Pad.app/Info.plist
           plutil -insert CFBundleIdentifier -string dos2.pad.thu Pad.app/Info.plist
           plutil -insert CFBundleExecutable -string Pad Pad.app/Info.plist
