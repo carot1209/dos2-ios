@@ -137,11 +137,11 @@ int main(void) {
     gPdLook = 2; CHECK(PdFull(0) == 240, "toc xoay gap doi thi vuot nua quang duong"); gPdLook = 1;
 
     // hai luong cung luc: khong mat nut va khong vang
-    __block int seen = 0; __block BOOL stop = NO; dispatch_semaphore_t done = dispatch_semaphore_create(0);
-    dispatch_async(dispatch_get_global_queue(0, 0), ^{ BOOL was = NO; while (!__atomic_load_n(&stop, __ATOMIC_RELAXED)) { BOOL n = Is(G(g, "buttonB")); if (n && !was) seen++; was = n; usleep(200); } dispatch_semaphore_signal(done); });
-    for (int i = 0; i < 200; i++) { PdSet(PB_B, YES); PdSet(PB_B, NO); usleep(2000); }
+    __block int seen = 0, reads = 0; __block BOOL stop = NO; dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    dispatch_async(dispatch_get_global_queue(0, 0), ^{ BOOL was = NO; while (!__atomic_load_n(&stop, __ATOMIC_RELAXED)) { BOOL n = Is(G(g, "buttonB")); if (n && !was) seen++; was = n; __atomic_add_fetch(&reads, 1, __ATOMIC_RELEASE); usleep(200); } dispatch_semaphore_signal(done); });
+    for (int i = 0; i < 200; i++) { PdSet(PB_B, YES); PdSet(PB_B, NO); for (int r0 = __atomic_load_n(&reads, __ATOMIC_ACQUIRE); __atomic_load_n(&reads, __ATOMIC_ACQUIRE) < r0 + 3;) usleep(100); }   // cho game doc roi moi cham tiep
     __atomic_store_n(&stop, YES, __ATOMIC_RELAXED); dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
-    CHECK(seen >= 195 && seen <= 200, "200 lan cham rat nhanh, game thay %d", seen);
+    CHECK(seen == 200, "200 lan cham rat nhanh, game thay %d", seen);
     printf(gBad ? "HONG %d muc\n" : "TAT CA DAT\n", gBad);
     return gBad != 0;
 }
