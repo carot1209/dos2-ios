@@ -439,6 +439,7 @@ static int gTicks = 0;
 #import "DOS2Prof.h"
 #import "DOS2Queue.h"
 #import "DOS2Warm.h"
+#import "DOS2Pad.h"
 // ---------- v3.8: dem FPS (dem so lan CAMetalLayer nextDrawable) + nhan tren man hinh ----------
 static volatile int gFrames = 0;
 static IMP orig_nextDrawable;
@@ -466,6 +467,7 @@ static void FpsTick(BOOL show) {
     ProfTick(f / dt, valid && gTicks > 20, gpuBusy, (int)heat);
     WarmTick(f / dt, valid && gTicks > 20);
     LiveTick(valid);
+    @try { PadTick([[NSUserDefaults standardUserDefaults] boolForKey:@"pad_on"]); } @catch (NSException *ex) { LogLine(@"TAYCAM loi: %@", ex.reason); }
     if (valid) {                                 // bo qua luc app bi treo nen / luong chinh ban nap man
         double fps = f / dt;
         if (gWinN == 0 || fps < gWinMin) gWinMin = fps;
@@ -487,7 +489,7 @@ static void FpsTick(BOOL show) {
     if (!win) return;
     if (!gFpsLabel) {
         id lbl = MSG(id (*)(id, SEL), (id)objc_getClass("UILabel"), sel_registerName("alloc"));
-        lbl = MSG(id (*)(id, SEL, CGRect), lbl, sel_registerName("initWithFrame:"), (CGRect){{44, 4}, {110, 18}});
+        lbl = MSG(id (*)(id, SEL, CGRect), lbl, sel_registerName("initWithFrame:"), (CGRect){{190, 4}, {110, 18}});
         id yellow = MSG(id (*)(id, SEL), (id)objc_getClass("UIColor"), sel_registerName("yellowColor"));
         id bg = MSG(id (*)(id, SEL, CGFloat, CGFloat), (id)objc_getClass("UIColor"), sel_registerName("colorWithWhite:alpha:"), 0.0, 0.55);
         id font = MSG(id (*)(id, SEL, CGFloat), (id)objc_getClass("UIFont"), sel_registerName("boldSystemFontOfSize:"), 12.0);
@@ -614,10 +616,17 @@ static void MoveRootPaks(NSString *docs) {
     LogLine(@"PAK: chuyen %d file tu goc Documents; Documents/Data co %lu goi: %@", moved, (unsigned long)have.count, [have componentsJoinedByString:@","]);
 }
 
+static int PadGameMode(void) { return gEngineOK ? *(int *volatile)(kVA_InputMode + gSlide) : -1; }
+static float PadGameDead(void) {
+    uint8_t *c = gEngineOK ? *(uint8_t *volatile *)(kVA_InputCfg + gSlide) : NULL;
+    int v = c ? *(int *volatile)(c + 0x50) : -1;
+    return v >= 0 && v < 32767 ? v / 32767.0f : -1;
+}
+
 __attribute__((constructor)) static void DOS2ODRInit(void) {
     @autoreleasepool {
         NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-        [ud registerDefaults:@{ @"odr_bypass": @YES, @"fake_free_space": @YES, @"odr_log": @YES, @"odr_auto_empty": @YES, @"odr_preinstall": @YES, @"odr_log_files": @NO, @"gfx_preset": @NO, @"gfx_scale": @0, @"gfx_fps": @0, @"gfx_show_fps": @NO, @"gfx_thermal_cap": @YES, @"gfx_server_fps": @0, @"gfx_bench": @NO, @"mem_trace": @YES, @"gc_skip": @YES, @"gfx_heap_grow": @YES, @"mem_swap": @YES, @"cpu_prof": @YES, @"gpu_queue": @0, @"swap_warm": @YES, @"cpu_workers": @YES }];
+        [ud registerDefaults:@{ @"odr_bypass": @YES, @"fake_free_space": @YES, @"odr_log": @YES, @"odr_auto_empty": @YES, @"odr_preinstall": @YES, @"odr_log_files": @NO, @"gfx_preset": @NO, @"gfx_scale": @0, @"gfx_fps": @0, @"gfx_show_fps": @NO, @"gfx_thermal_cap": @YES, @"gfx_server_fps": @0, @"gfx_bench": @NO, @"mem_trace": @YES, @"gc_skip": @YES, @"gfx_heap_grow": @YES, @"mem_swap": @YES, @"cpu_prof": @YES, @"gpu_queue": @0, @"pad_on": @YES, @"cpu_workers": @YES }];
         gFakeFree = [ud boolForKey:@"fake_free_space"];
         BOOL logOn = [ud boolForKey:@"odr_log"];
         gLogFiles = logOn && [ud boolForKey:@"odr_log_files"];
@@ -660,12 +669,15 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
         if (logOn) { @try { InstallGpuTimer(); } @catch (NSException *ex) { LogLine(@"GPU loi: %@", ex.reason); } }
         if ([ud boolForKey:@"gfx_heap_grow"]) { @try { InstallHeapGrow(); } @catch (NSException *ex) { LogLine(@"HEAP loi: %@", ex.reason); } }
         if ([ud boolForKey:@"mem_swap"]) { @try { InstallSwap(NSTemporaryDirectory()); } @catch (NSException *ex) { LogLine(@"SWAP loi: %@", ex.reason); } }
-        if (logOn || [ud boolForKey:@"swap_warm"]) { @try { StartWarm([ud boolForKey:@"swap_warm"]); } @catch (NSException *ex) { LogLine(@"GIUNONG loi: %@", ex.reason); } }
+        if (logOn) { @try { StartWarm(NO); }         // v3.19: chi do; giu nong lam doc file nhieu hon (do tren may 23/12/2026)
+            @catch (NSException *ex) { LogLine(@"GIUNONG loi: %@", ex.reason); } }
         if (logOn && [ud boolForKey:@"mem_trace"]) { @try { StartMemTrace(); } @catch (NSException *ex) { LogLine(@"RAM loi: %@", ex.reason); } }
         { @try { InstallQueue((int)[ud integerForKey:@"gpu_queue"]); } @catch (NSException *ex) { LogLine(@"HANGDOI loi: %@", ex.reason); } }
         BOOL qosOn = NO;
         if ([ud boolForKey:@"cpu_workers"]) { @try { qosOn = InstallQos(); } @catch (NSException *ex) { LogLine(@"LUONGPHU loi: %@", ex.reason); } }
         if (logOn && [ud boolForKey:@"cpu_prof"]) { @try { StartProf(docs); } @catch (NSException *ex) { LogLine(@"PROF loi: %@", ex.reason); } }
+        gPdMode = PadGameMode; gPdGameDead = PadGameDead;
+        @try { PadInstall(); } @catch (NSException *ex) { LogLine(@"TAYCAM loi: %@", ex.reason); }
         @try { MoveRootPaks(docs); } @catch (NSException *ex) { LogLine(@"MoveRootPaks loi: %@", ex.reason); }
         if ([ud boolForKey:@"odr_preinstall"]) {
             @try { PreinstallTags(docs); }
@@ -696,7 +708,7 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
             orig_itemattr = Swz([NSFileManager class], @selector(attributesOfItemAtPath:error:), (IMP)h_itemattr);
             orig_enum = Swz([NSFileManager class], @selector(enumeratorAtURL:includingPropertiesForKeys:options:errorHandler:), (IMP)h_enum);
         }
-        LogLine(@"Loaded v3.18. odr_bypass=%d fake_free=%d log_tung_file=%d auto_empty=%d fps=%d ha_khi_nong=%d nhip_server=%d gc_skip=%d mem_trace=%d heap_grow=%d swap=%d cpu_prof=%d gpu_queue=%d cpu_workers=%d swap_warm=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty, gFpsWant, gThermalCap, gServerWant, [ud boolForKey:@"gc_skip"], [ud boolForKey:@"mem_trace"], [ud boolForKey:@"gfx_heap_grow"], gSwapOn, gPfFd >= 0, gQueueOn ? gQueueSlots : 32, qosOn, gWarmOn);
+        LogLine(@"Loaded v3.19. odr_bypass=%d fake_free=%d log_tung_file=%d auto_empty=%d fps=%d ha_khi_nong=%d nhip_server=%d gc_skip=%d mem_trace=%d heap_grow=%d swap=%d cpu_prof=%d gpu_queue=%d cpu_workers=%d pad_on=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty, gFpsWant, gThermalCap, gServerWant, [ud boolForKey:@"gc_skip"], [ud boolForKey:@"mem_trace"], [ud boolForKey:@"gfx_heap_grow"], gSwapOn, gPfFd >= 0, gQueueOn ? gQueueSlots : 32, qosOn, [ud boolForKey:@"pad_on"]);
         LogLine(@"ODR dir   = %@", gOdrDir);
         LogLine(@"bundle Data = %s", gBD);
         LogLine(@"docs   Data = %s", gDD);

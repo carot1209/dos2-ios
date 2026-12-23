@@ -1,0 +1,120 @@
+// Ung dung nho chay tren iPhone gia lap: dung dung lop tay cam cua dylib, gia lam game, bam thu va chup hinh.
+#import <UIKit/UIKit.h>
+#import <objc/runtime.h>
+static NSString *gDir; static NSMutableString *gRes; static int gBad = 0;
+static void LogLine(NSString *fmt, ...) {
+    va_list ap; va_start(ap, fmt); NSString *s = [[NSString alloc] initWithFormat:fmt arguments:ap]; va_end(ap);
+    [gRes appendFormat:@"  log: %@\n", s];
+}
+#import "DOS2Pad.h"
+#define CHECK(c, t) do { BOOL ok_ = (c); [gRes appendFormat:@"%@ %@\n", ok_ ? @"DAT " : @"HONG", t]; if (!ok_) gBad++; } while (0)
+static id gGot; static int gMenu = 0, gView = 0;
+@interface Game : UIView
+@end
+@implementation Game
+- (void)touchesBegan:(NSSet *)t withEvent:(UIEvent *)e { (void)t; (void)e; }
+@end
+@interface VC : UIViewController
+@end
+@implementation VC
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskLandscapeRight; }
+- (BOOL)prefersStatusBarHidden { return YES; }
+@end
+@interface AppDelegate : UIResponder <UIApplicationDelegate>
+@property (nonatomic, strong) UIWindow *window;
+@end
+static void Shot(NSString *n) {
+    UIView *w = gPdView.window;
+    [w layoutIfNeeded];
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithBounds:w.bounds];
+    [UIImagePNGRepresentation([r imageWithActions:^(UIGraphicsImageRendererContext *c) { (void)c; [w drawViewHierarchyInRect:w.bounds afterScreenUpdates:YES]; }]) writeToFile:[gDir stringByAppendingPathComponent:n] atomically:YES];
+}
+static CGPoint At(int i) { CGSize z = gPdView.bounds.size; return CGPointMake(gPdPos[i].x * z.width, gPdPos[i].y * z.height); }
+static void Wait(double s) { [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:s]]; }
+static void Tap(int i) { id f = [NSObject new]; [gPdView down:f at:At(i)]; [gPdView up:f at:At(i) cancelled:NO]; }
+static UIView *Hit(CGPoint p) { return [UIApplication.sharedApplication.delegate.window hitTest:p withEvent:nil]; }
+@implementation AppDelegate
+- (void)openConnectedMFiDevices { }
+- (void)gameControllerDidConnect:(NSNotification *)n {
+    gGot = n.object; D2PadController *c = gGot;
+    [c setControllerPausedHandler:^(id x) { (void)x; gMenu++; }];
+    [c->pad->view setPressedChangedHandler:^(id b, float v, BOOL p) { (void)b; (void)v; gView += p ? 1 : 10; }];
+}
+- (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)o {
+    (void)app; (void)o;
+    self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    VC *vc = [VC new]; vc.view = [Game new];
+    CAGradientLayer *g = [CAGradientLayer layer]; g.frame = CGRectMake(0, 0, 1000, 1000);        // nen nua sang nua toi de xem nut co ro khong
+    g.colors = @[(id)[UIColor colorWithRed:0.12 green:0.18 blue:0.14 alpha:1].CGColor, (id)[UIColor colorWithRed:0.80 green:0.74 blue:0.58 alpha:1].CGColor];
+    g.startPoint = CGPointMake(0, 0.2); g.endPoint = CGPointMake(0.9, 0.3);
+    [vc.view.layer addSublayer:g];
+    self.window.rootViewController = vc; [self.window makeKeyAndVisible];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ @try { [self run]; } @catch (NSException *e) { CHECK(NO, e.description); } [self finish]; });
+    return YES;
+}
+- (void)finish {
+    [gRes appendString:gBad ? @"KET QUA HONG\n" : @"KET QUA DAT\n"];
+    [gRes writeToFile:[gDir stringByAppendingPathComponent:@"ketqua.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+- (void)run {
+    PadTick(YES);
+    CHECK(!gPdView, @"game chua khoi dong xong thi chua hien gi");
+    [self openConnectedMFiDevices]; PadTick(YES); Wait(0.3);
+    CGSize z = gPdView.bounds.size;
+    [gRes appendFormat:@"man hinh %.0fx%.0f, tai tho %.0f/%.0f\n", z.width, z.height, gPdView.safeAreaInsets.left, gPdView.safeAreaInsets.right];
+    CHECK(z.width > z.height && gPdView->shown && gGot == PdController(), @"tay cam hien va da dua vao game");
+    Shot(@"1_hien.png");
+    CHECK(Hit(CGPointMake(z.width * 0.42, z.height * 0.6)) == gPdView, @"dang hien: cham vao giua khong lot xuong game");
+    id f1 = [NSObject new], f2 = [NSObject new], f3 = [NSObject new];
+    CGPoint s = At(PC_LS); [gPdView down:f1 at:s]; [gPdView move:f1 at:CGPointMake(s.x + 60, s.y - 60)];
+    [gPdView down:f2 at:At(PC_A)]; [gPdView down:f3 at:At(PC_RT)];
+    CHECK(PdAxisRead(PX_LX) > 0.6 && PdAxisRead(PX_LY) > 0.6 && gPdDown[PB_A] && gPdDown[PB_RT], @"ba ngon tay cung luc: can trai + A + RT");
+    CGPoint d = At(PC_DP); id f4 = [NSObject new]; [gPdView down:f4 at:CGPointMake(d.x, d.y - 35)];
+    CHECK(gPdDown[PB_UP] && !gPdDown[PB_DOWN], @"D-pad len"); [gPdView move:f4 at:CGPointMake(d.x + 35, d.y)];
+    CHECK(!gPdDown[PB_UP] && gPdDown[PB_RIGHT], @"truot sang phai tren D-pad");
+    Shot(@"2_dang_bam.png");
+    for (id f in @[f1, f2, f3, f4]) [gPdView up:f at:s cancelled:NO];
+    int still = 0; for (int i = 0; i < PB_N; i++) still += gPdDown[i];
+    CHECK(!still && PdAxisRead(PX_LX) == 0, @"nha tay thi het bam");
+    Tap(PC_MENU); Tap(PC_VIEW); CHECK(gMenu == 1 && gView == 11, @"Menu va View");
+    Tap(PC_LS); id f5 = [NSObject new]; [gPdView down:f5 at:At(PC_LS)]; CHECK(gPdDown[PB_L3], @"cham dup can trai = L3"); [gPdView up:f5 at:s cancelled:NO]; CHECK(!gPdDown[PB_L3], @"nha L3");
+    [gPdView down:f5 at:At(PC_R3)]; CHECK(gPdDown[PB_R3], @"nut R3"); [gPdView up:f5 at:s cancelled:NO];
+    CGPoint o = CGPointMake(z.width * 0.6, z.height * 0.6); id f6 = [NSObject new];
+    [gPdView down:f1 at:At(PC_LS)]; [gPdView move:f1 at:CGPointMake(s.x, s.y - 60)];
+    [gPdView down:f5 at:o]; [gPdView down:f6 at:CGPointMake(o.x - 60, o.y)]; [gPdView move:f5 at:CGPointMake(o.x + 10, o.y)]; [gPdView move:f5 at:CGPointMake(o.x + 50, o.y + 5)]; [gPdView move:f6 at:o];
+    CHECK(gPdOwe[0] == 40 && gPdOwe[1] == 0 && PdAxisRead(PX_LY) > 0.9, @"vua di vua vuot xoay camera; ngon thu ba khong chen vao");
+    Wait(0.05); D2PadStick *rs = PdController()->pad->rs; CHECK([(D2PadAxis *)rs->x value] > gPdDead && [(D2PadAxis *)rs->y value] == 0, @"game thay can phai gat sang phai");
+    [gPdView up:f5 at:CGPointMake(o.x + 50, o.y) cancelled:NO]; CHECK(!gPdView->lookFinger && gPdOwe[0] <= PdFull(0) * 0.08 + 0.01, @"nha tay thi thoi xoay"); [gPdView up:f1 at:s cancelled:NO]; [gPdView up:f6 at:o cancelled:NO];
+    [gPdView down:f1 at:At(PC_B)]; [[NSNotificationCenter defaultCenter] postNotificationName:UIApplicationWillResignActiveNotification object:nil];
+    CHECK(!gPdDown[PB_B], @"roi game thi nha het nut");
+    Tap(PC_GUIDE); CHECK(!gPdView->shown && ![NSUserDefaults.standardUserDefaults boolForKey:@"pad_show"], @"cham nut tron: an");
+    CHECK([Hit(CGPointMake(z.width * 0.42, z.height * 0.6)) isKindOfClass:[Game class]] && [Hit(At(PC_A)) isKindOfClass:[Game class]] && Hit(At(PC_GUIDE)) == gPdView, @"dang an: cham di thang vao game, tru nut tron");
+    Wait(0.2); Shot(@"3_an.png");
+    Tap(PC_GUIDE); CHECK(gPdView->shown, @"cham lai: hien");
+    [gPdView down:f1 at:At(PC_GUIDE)]; Wait(0.8); [gPdView up:f1 at:At(PC_GUIDE) cancelled:NO];
+    CHECK(gPdView->editing && gPdView->shown, @"giu nut tron: vao che do chinh");
+    CGPoint a = At(PC_A); [gPdView down:f1 at:a]; [gPdView move:f1 at:CGPointMake(a.x - 30, a.y + 40)]; [gPdView up:f1 at:a cancelled:NO];
+    CHECK(fabs(At(PC_A).x - a.x + 30) < 1 && fabs(At(PC_A).y - a.y - 40) < 1 && !gPdDown[PB_A], @"keo nut A, khong bam nham vao game");
+    gPdView->sSize.value = 1.5; [gPdView onSize]; CHECK(fabs(gPdPos[PC_A].s - 1.5) < 0.01 && gPdPos[PC_B].s < 1.2, @"doi co rieng nut A");
+    Tap(PC_VIEW); [gPdView onHide]; Wait(0.2); Shot(@"4_chinh.png");
+    gPdView->sLook.value = 2; [gPdView onLook]; [gPdView onBuzz]; CHECK(gPdBuzz == 2 && [NSUserDefaults.standardUserDefaults floatForKey:@"pad_look"] == 2, @"doi muc rung, luu toc xoay"); [gPdView onDone];
+    CHECK(!gPdView->editing && PdHit(At(PC_VIEW).x, At(PC_VIEW).y, z.width, z.height, YES, NO) != PC_VIEW, @"nut View da an");
+    float ax = gPdPos[PC_A].x; [gPdView loadLayout]; CHECK(fabsf(gPdPos[PC_A].x - ax) < 0.001 && gPdPos[PC_VIEW].hidden, @"mo lai van con bo cuc da chinh");
+    [gPdView setEditing:YES]; [gPdView onReset]; CHECK(gPdPos[PC_VIEW].hidden, @"dat lai phai bam hai lan"); [gPdView onReset]; CHECK(!gPdPos[PC_VIEW].hidden && fabs(gPdPos[PC_A].s - 1) < 0.2, @"dat lai ve mac dinh"); [gPdView onDone];
+    UIAlertController *al = [UIAlertController alertControllerWithTitle:@"thu" message:nil preferredStyle:UIAlertControllerStyleAlert];
+    [self.window.rootViewController presentViewController:al animated:NO completion:nil]; Wait(0.5); PadTick(YES);
+    UIView *top = Hit(CGPointMake(z.width / 2, z.height / 2)); BOOL under = ![top isDescendantOfView:gPdView];
+    CHECK(under, @"hop thoai cua iOS nam tren tay cam"); [al dismissViewControllerAnimated:NO completion:nil]; Wait(0.3);
+    PadTick(NO); CHECK(!gPdView && [Hit(CGPointMake(100, 100)) isKindOfClass:[Game class]], @"tat trong Cai dat: go han");
+    PadTick(YES); CHECK(gPdView.superview && gPdView->shown, @"bat lai duoc");
+    PdRumble(0, 0.8f); PdRumble(1, 0); Wait(0.2);
+}
+@end
+int main(int argc, char **argv) {
+    @autoreleasepool {
+        gRes = [NSMutableString string]; gDir = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+        for (NSString *k in @[@"pad_layout", @"pad_show", @"pad_alpha", @"pad_buzz", @"pad_look"]) [NSUserDefaults.standardUserDefaults removeObjectForKey:k];
+        PadInstall();
+        return UIApplicationMain(argc, argv, nil, @"AppDelegate");
+    }
+}
