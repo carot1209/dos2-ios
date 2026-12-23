@@ -11,6 +11,9 @@ static void LogLine(NSString *fmt, ...) {
 }
 #pragma clang diagnostic ignored "-Wunused-function"
 #define DOS2_TEST 1
+#include <os/proc.h>
+#define os_proc_available_memory() ((size_t)0)      // chi co tren iOS
+static int gTicks = 0;
 #include "DOS2Queue.h"
 #import <Metal/Metal.h>
 static int gBad = 0;
