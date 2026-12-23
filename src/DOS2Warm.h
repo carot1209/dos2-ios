@@ -3,9 +3,9 @@
 //
 // File tam (DOS2Swap.h) chua ~700 MB ma chi ~200-300 MB nam trong RAM. iOS uu tien day trang cua file ra truoc, nen thu game
 // lau lau moi dung (vi du giua hai luot danh) bi day ra, den luc can thi ca 5 luong cung dung lai doi doc tung trang 16 KB.
-//  - Moi giay quet mot vong bang mincore: trang nao truoc o ngoai RAM ma nay da vao lai = game vua phai doc lai no.
-//  - Trang nhu vay duoc "giu nong" 5 phut (bi lai lan nua thi lau hon): moi giay cham vao mot lan de iOS thay no con duoc dung
-//    va day thu khac ra truoc. Neu van bi day ra thi luong nay nap lai truoc, toi da 16 MB moi giay.
+//  - Moi 2 giay quet mot vong bang mincore (~30 ms CPU cho 960 MB): trang nao truoc o ngoai RAM ma nay da vao lai = game vua phai doc lai no.
+//  - Trang nhu vay duoc "giu nong" 5 phut (bi lai lan nua thi lau hon): moi vong cham vao mot lan de iOS thay no con duoc dung
+//    va day thu khac ra truoc. Neu van bi day ra thi luong nay nap lai truoc, toi da 32 MB moi vong.
 //  - Toi da 256 MB. Day la trang cua file nen khong tinh vao muc RAM lam game bi tat.
 //  - Chi doc, khong bao gio ghi vao du lieu cua game.
 #import "DOS2Mem.h"
@@ -17,11 +17,11 @@
 #define kWmPage 16384u
 #define kWmPages ((uint32_t)(kSwMax / kWmPage))
 #define kWmSlice 1024u                                                        // 16 MB moi lan quet, khong giu khoa cua he thong lau
-enum { WM_SEEN = 1, WM_OUT = 2, WM_TTL = 300, WM_LEVEL = kSwClasses, WM_BIG, WM_GROUPS };
-static uint16_t gWmHot[kWmPages];                                             // con giu nong bao nhieu giay
+enum { WM_SEEN = 1, WM_OUT = 2, WM_TTL = 150, WM_LEVEL = kSwClasses, WM_BIG, WM_GROUPS };
+static uint16_t gWmHot[kWmPages];                                             // con giu nong bao nhieu vong quet (150 = 5 phut)
 static uint8_t gWmFlag[kWmPages], gWmTimes[kWmPages];
-static uint32_t gWmCap = (256u << 20) / kWmPage, gWmBudget = (16u << 20) / kWmPage;
-static uint32_t gWmDropB = 0, gWmDropN = 0;                                   // qua nhieu trang nong: bo het nac < B, them N trang o nac B (nac = 8 giay)
+static uint32_t gWmCap = (256u << 20) / kWmPage, gWmBudget = (32u << 20) / kWmPage;
+static uint32_t gWmDropB = 0, gWmDropN = 0;                                   // qua nhieu trang nong: bo het nac < B, them N trang o nac B (nac = 8 vong)
 static BOOL gWarmOn = NO;
 static volatile float gWmFps = 0;
 typedef struct { uint32_t in, used, hot, back, pre; uint32_t group[WM_GROUPS]; BOOL bad; } WmStat;   // don vi: trang 16 KB
@@ -122,10 +122,12 @@ static void *WmLoop(void *arg) {
     WmHost h1 = WmHostNow(), h10 = h1;
     uint32_t back = 0, pre = 0, group[WM_GROUPS] = {0}; int slowLines = 0;
     uint64_t cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
+    WmStat r; memset(&r, 0, sizeof r);
     for (uint32_t loop = 1;; loop++) @autoreleasepool {
         double t = (double)clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9;
         uint32_t slices = (uint32_t)(gSwMapped / kWmPage / kWmSlice) + 1;
-        WmStat r = WmScan(gWarmOn, 800000 / slices);
+        if (loop & 1) r = WmScan(gWarmOn, 700000 / slices);
+        else { r.back = r.pre = 0; memset(r.group, 0, sizeof r.group); }      // giay nay chi do CPU
         if (r.bad) { LogLine(@"GIUNONG: mincore loi %d, dung", errno); return NULL; }
         back += r.back; pre += r.pre;
         for (int i = 0; i < WM_GROUPS; i++) group[i] += r.group[i];

@@ -67,7 +67,7 @@ int main(void) {
         CHECK(r.hot == r.back && r.group[WM_BIG] == r.back, "giu nong %u trang, dung nhom", r.hot);
         uint32_t hot = r.hot;
         Out(); CHECK(InRam(q, 0, A) < A / 4, "lai bi day ra het (con %u trang)", InRam(q, 0, A));
-        r = WmScan(YES, 0); CHECK(r.pre == gWmBudget, "nap truoc %u trang, dung muc toi da moi giay", r.pre);
+        r = WmScan(YES, 0); CHECK(r.pre == gWmBudget, "nap truoc %u trang, dung muc toi da moi vong", r.pre);
         r = WmScan(YES, 0); uint32_t p2 = r.pre; r = WmScan(YES, 0);
         CHECK(InRam(q, 0, A) == A * 4, "sau 3 vong phan hay dung da nam san trong RAM: %u/%d (nap them %u)", InRam(q, 0, A), A * 4, p2);
         CHECK(InRam(q, A + A / 2, Q) < (Q - A) / 5, "phan it dung khong bi keo vao: %u trang", InRam(q, A + A / 2, Q));
@@ -99,7 +99,11 @@ int main(void) {
         StartWarm(YES);
         pthread_t t[TH];
         for (long i = 0; i < TH; i++) pthread_create(&t[i], NULL, Worker, (void *)(i + 1));
-        for (int i = 0; i < 11; i++) { sleep(1); if (i % 3 == 2) Out(); }
+        for (int i = 0; i < 25; i++) {
+            sleep(1); if (i % 3 == 2) Out();
+            BOOL done; @synchronized (gOut) { done = [gOut containsString:@"MAY 10s:"]; }
+            if (i >= 10 && done) break;
+        }
         gStop = YES;
         for (int i = 0; i < TH; i++) pthread_join(t[i], NULL);
         CHECK(!gWrong && !Wrong(q, 0, Q), "%llu lan cap/tra dong thoi: %d sai", gOps, gWrong);
