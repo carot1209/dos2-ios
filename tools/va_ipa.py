@@ -101,7 +101,7 @@ def patch_plist(path, backup):
         if k in ("gfx_preset", "odr_log_files", "gfx_server_fps", "gfx_bench", "gc_skip", "mem_trace", "gfx_heap_grow", "mem_swap", "cpu_prof", "gpu_queue", "cpu_workers", "swap_warm", "pad_on"):
             continue
         if k == "gfx_scale":
-            out.append(toggle("pad_on", "Tay cam ao kieu Xbox", True))
+            out.append(toggle("pad_on", "Tay cam ao kieu Xbox (mo lai game)", True))
             out.append(toggle("gfx_preset", "Cau hinh iPhone 11 Pro Max", False))
         p = NEW.get(k, p)
         if p.get("Titles", [None])[0] == "Game tu chon":

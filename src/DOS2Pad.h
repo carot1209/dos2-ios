@@ -1,12 +1,15 @@
-// v3.19: tay cam ao, phan ve va cham (UIKit). Nut tron o giua canh tren: cham = an/hien, giu = chinh bo cuc.
-// Dang hien: lop nay nhan moi cu cham, vi game thay cham man hinh la doi ngay ve giao dien cam ung (0x100c002e4). Dang an: chi giu nut tron.
+// v3.19: tay cam ao, phan ve va cham (UIKit). Nut tron o giua canh tren: giu 0,5 giay = chinh bo cuc.
+// Game chon tay cam hay cam ung mot lan luc mo roi khoa lai, nen tay cam ao duoc noi ngay luc game tim tay cam va luon hien.
+// Tay cam that: di qua chinh tay cam ao, game luc nao cung chi thay mot tay cam; luc do nut tren man hinh bien mat.
 #pragma once
 #import <UIKit/UIKit.h>
 #import <CoreHaptics/CoreHaptics.h>
+#import <GameController/GameController.h>
 #import <objc/message.h>
 #import "DOS2PadCore.h"
 
-static BOOL gPdReady = NO, gPdLinked = NO;        // game da khoi dong xong / da dua tay cam vao game
+static BOOL gPdReady = NO;                        // game da khoi dong xong, tay cam ao da vao game
+static GCController *gPdPhys = nil;               // tay cam that dang thay cho nut tren man hinh
 static int gPdBuzz = 1;                           // rung: 0 tat, 1 nhe, 2 vua
 static float gPdAlpha = 0.75f;
 static float (*gPdGameDead)(void) = NULL;         // vung chet can trong cau hinh cua game (0..1), <0 = khong doc duoc
@@ -27,7 +30,7 @@ static id<CHHapticPatternPlayer> gPdPlay;
 static float gPdRumSide[2], gPdRumNow = 0;
 static int gPdRumLog = 0;
 static void PdRumbleApply(void) {                 // chi chay tren gPdRumQ
-    float want = fminf(fmaxf(gPdRumSide[0], gPdRumSide[1]), 1) * (gPdBuzz == 1 ? 0.4f : gPdBuzz == 2 ? 0.75f : 0);
+    float want = fminf(fmaxf(gPdRumSide[0], gPdRumSide[1]), 1) * (gPdPhys ? 1 : gPdBuzz == 1 ? 0.4f : gPdBuzz == 2 ? 0.75f : 0);   // tay cam that: rung dung muc game dat
     if (want < 0.03f) want = 0;
     if (fabsf(want - gPdRumNow) < 0.02f && (want > 0) == (gPdRumNow > 0)) return;
     NSError *e = nil;
@@ -36,8 +39,10 @@ static void PdRumbleApply(void) {                 // chi chay tren gPdRumQ
         return;
     }
     if (!gPdEng) {
-        if (!CHHapticEngine.capabilitiesForHardware.supportsHaptics) return;
-        gPdEng = [[CHHapticEngine alloc] initAndReturnError:&e];
+        if (gPdPhys) {
+            if (@available(iOS 14.0, *)) gPdEng = [gPdPhys.haptics createEngineWithLocality:GCHapticsLocalityDefault];
+        } else if (CHHapticEngine.capabilitiesForHardware.supportsHaptics) gPdEng = [[CHHapticEngine alloc] initAndReturnError:&e];
+        if (!gPdEng) return;
         gPdEng.playsHapticsOnly = YES;            // khong dung toi am thanh cua game
         gPdEng.autoShutdownEnabled = YES;
         gPdEng.stoppedHandler = ^(CHHapticEngineStoppedReason r) { (void)r; dispatch_async(gPdRumQ, ^{ gPdPlay = nil; gPdRumNow = 0; }); };
@@ -131,7 +136,7 @@ static void PdShape(UIBezierPath *p, BOOL on, UIColor *line) {
         }
         default: {
             PdShape([UIBezierPath bezierPathWithOvalInRect:r], on, line);
-            NSString *nm = idx == PC_VIEW ? @"square.on.square" : idx == PC_MENU ? @"line.horizontal.3" : @"gamecontroller.fill";
+            NSString *nm = idx == PC_VIEW ? @"square.on.square" : idx == PC_MENU ? @"line.horizontal.3" : @"slider.horizontal.3";
             UIImage *im = [[UIImage systemImageNamed:nm withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:h * 0.42 weight:UIImageSymbolWeightSemibold]]
                            imageWithTintColor:ink renderingMode:UIImageRenderingModeAlwaysOriginal];
             [im drawAtPoint:CGPointMake(cx - im.size.width / 2, cy - im.size.height / 2)];
@@ -150,7 +155,7 @@ static void PdShape(UIBezierPath *p, BOOL on, UIColor *line) {
     int owner[PC_N];                              // so ngon tay dang giu tung nut
     double lastTap[PC_N], downAt[PC_N];
     CGPoint downP[PC_N];
-    BOOL shown, editing, clicked[PC_N], guideHeld;
+    BOOL editing, clicked[PC_N], guideHeld;
     int chosen;
     UIView *panel; CGPoint panelOff; UISlider *sSize, *sAlpha; UIButton *bHide, *bBuzz, *bReset; UILabel *title;
     CGPoint dragOff, lookFrom, lookLast;
@@ -161,11 +166,10 @@ static void PdShape(UIBezierPath *p, BOOL on, UIColor *line) {
 - (void)down:(id)finger at:(CGPoint)p;
 - (void)move:(id)finger at:(CGPoint)p;
 - (void)up:(id)finger at:(CGPoint)p cancelled:(BOOL)c;
-- (void)setShown:(BOOL)v save:(BOOL)s;
+- (void)releaseAll;
 - (void)setEditing:(BOOL)v;
 @end
 static D2PadView *gPdView;
-static void PdLink(void);
 
 @implementation D2PadView
 - (instancetype)initWithFrame:(CGRect)f {
@@ -209,18 +213,13 @@ static void PdLink(void);
 }
 - (void)refresh {
     for (int i = 0; i < PC_N; i++) {
-        BOOL vis = i == PC_GUIDE || ((shown || editing) && (editing || !gPdPos[i].hidden));
+        BOOL vis = editing || !gPdPos[i].hidden;
         ctl[i].hidden = !vis;
-        ctl[i].alpha = i == PC_GUIDE && !shown && !editing ? 0.35 : editing && gPdPos[i].hidden ? 0.18 : editing ? fmaxf(gPdAlpha, 0.35f) : gPdAlpha;
+        ctl[i].alpha = i == PC_GUIDE && !editing ? fminf(gPdAlpha, 0.45f) : editing && gPdPos[i].hidden ? 0.18 : editing ? fmaxf(gPdAlpha, 0.35f) : gPdAlpha;
         ctl[i]->editing = editing; ctl[i]->chosen = i == chosen;
         [ctl[i] setNeedsDisplay];
     }
     self.backgroundColor = editing ? [UIColor colorWithWhite:0 alpha:0.45] : UIColor.clearColor;
-}
-- (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)e {
-    (void)e;
-    if (shown || editing) return YES;
-    return PdHit(p.x, p.y, self.bounds.size.width, self.bounds.size.height, NO, NO) == PC_GUIDE;
 }
 // ---------- cham ----------
 - (void)light:(int)i on:(BOOL)on { ctl[i]->on = on; [ctl[i] setNeedsDisplay]; }
@@ -284,7 +283,7 @@ static void PdLink(void);
 }
 - (void)down:(id)f at:(CGPoint)p {
     CGSize z = self.bounds.size;
-    int i = PdHit(p.x, p.y, z.width, z.height, shown || editing, editing);
+    int i = PdHit(p.x, p.y, z.width, z.height, editing);
     if (editing) {
         chosen = i; [self syncPanel]; [self refresh];
         if (i < 0) return;
@@ -328,23 +327,14 @@ static void PdLink(void);
     if (editing) { [self saveLayout]; return; }
     if (owner[i] > 0 && --owner[i] > 0) return;
     if (i != PC_GUIDE) { [self release:i]; return; }
-    BOOL tap = guideHeld && !c;
     guideHeld = NO; [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(guideLong) object:nil];
-    [self light:i on:NO];
-    if (tap) { PdTapBuzz(); [self setShown:!shown save:YES]; }
+    [self light:i on:NO];                         // cham nhanh nut tron: khong lam gi, de khoi mo bang chinh nham
 }
 - (void)touchesBegan:(NSSet<UITouch *> *)t withEvent:(UIEvent *)e { (void)e; for (UITouch *u in t) if (u.view == self) [self down:u at:[u locationInView:self]]; }
 - (void)touchesMoved:(NSSet<UITouch *> *)t withEvent:(UIEvent *)e { (void)e; for (UITouch *u in t) [self move:u at:[u locationInView:self]]; }
 - (void)touchesEnded:(NSSet<UITouch *> *)t withEvent:(UIEvent *)e { (void)e; for (UITouch *u in t) [self up:u at:[u locationInView:self] cancelled:NO]; }
 - (void)touchesCancelled:(NSSet<UITouch *> *)t withEvent:(UIEvent *)e { (void)e; for (UITouch *u in t) [self up:u at:[u locationInView:self] cancelled:YES]; }
-// ---------- an/hien, chinh ----------
-- (void)setShown:(BOOL)v save:(BOOL)s {
-    [self releaseAll];
-    shown = v;
-    if (v) PdLink();
-    if (s) { [[NSUserDefaults standardUserDefaults] setBool:v forKey:@"pad_show"]; LogLine(@"TAYCAM: %@", v ? @"hien" : @"an"); }
-    [self refresh];
-}
+// ---------- chinh ----------
 - (UIButton *)button:(NSString *)t x:(CGFloat)x w:(CGFloat)w act:(SEL)a {
     UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
     b.frame = CGRectMake(x, 172, w, 36); b.layer.cornerRadius = 9; b.backgroundColor = [UIColor colorWithWhite:1 alpha:0.16];
@@ -392,7 +382,7 @@ static void PdTitle(UIButton *b, NSString *t) {     // nut kieu he thong doi chu
 }
 - (void)syncPanel {
     title.text = chosen < 0 ? @"Kéo nút để dời, chạm một nút để chỉnh riêng nút đó. Bảng này cũng kéo được."
-               : chosen == PC_GUIDE ? @"Đang chọn nút ẩn/hiện" : [NSString stringWithFormat:@"Đang chọn: %@", @[@"LT", @"LB", @"cần trái", @"D-pad", @"RT", @"RB", @"Y", @"X", @"B", @"A", @"R3", @"View", @"Menu"][chosen]];
+               : chosen == PC_GUIDE ? @"Đang chọn nút chỉnh này" : [NSString stringWithFormat:@"Đang chọn: %@", @[@"LT", @"LB", @"cần trái", @"D-pad", @"RT", @"RB", @"Y", @"X", @"B", @"A", @"R3", @"View", @"Menu"][chosen]];
     sSize.value = chosen < 0 ? gPdPos[PC_LS].s : gPdPos[chosen].s;
     sAlpha.value = gPdAlpha; sLook.value = gPdLook;
     BOOL can = chosen >= 0 && chosen != PC_GUIDE;
@@ -428,52 +418,88 @@ static void PdTitle(UIButton *b, NSString *t) {     // nut kieu he thong doi chu
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"pad_layout"];
     chosen = -1; gPdAlpha = 0.75f; gPdLook = 1; [self saveSliders]; [self loadLayout]; [self syncPanel]; [self place];
 }
-- (void)onDone { [self setEditing:NO]; if (!shown) [self setShown:YES save:YES]; }
+- (void)onDone { [self setEditing:NO]; }
 @end
 
-// ---------- noi voi game ----------
-static IMP gPdOldOpen;
-static void h_openPads(id self, SEL _cmd) { ((void (*)(id, SEL))gPdOldOpen)(self, _cmd); gPdReady = YES; }   // cuoi ham startApp
-static void PdLink(void) {                        // dua tay cam vao game, mot lan; an di thi de yen vi game coi rut tay cam la mat nguoi choi
-    if (gPdLinked || !gPdReady) return;
-    id del = UIApplication.sharedApplication.delegate;
-    SEL s = sel_registerName("gameControllerDidConnect:");
-    if (![del respondsToSelector:s]) { LogLine(@"TAYCAM: khong thay ham nhan tay cam cua game"); return; }
-    gPdLinked = YES;
-    ((void (*)(id, SEL, id))objc_msgSend)(del, s, [NSNotification notificationWithName:@"GCControllerDidConnectNotification" object:PdController()]);
-    LogLine(@"TAYCAM: da noi tay cam ao, game nhan nut View=%d Menu=%d", gPdCtl->pad->view->changed != nil, gPdCtl->paused != nil);
+// ---------- tay cam that di qua tay cam ao ----------
+static void PdRumbleReset(void) {                 // doi noi rung: iPhone <-> tay cam that
+    dispatch_async(gPdRumQ, ^{ [gPdPlay stopAtTime:0 error:nil]; [gPdEng stopWithCompletionHandler:nil]; gPdPlay = nil; gPdEng = nil; gPdRumNow = 0; });
 }
-static void PadInstall(void) {                    // goi luc nap dylib, truoc khi UIKit chay
+static void PdFromReal(GCExtendedGamepad *g) {    // chep moi nut cua tay cam that sang trang thai ma game doc
+    GCControllerButtonInput *const b[PB_N] = {g.buttonA, g.buttonB, g.buttonX, g.buttonY, g.leftShoulder, g.rightShoulder, g.leftThumbstickButton, g.rightThumbstickButton,
+                                              g.dpad.up, g.dpad.down, g.dpad.left, g.dpad.right, g.leftTrigger, g.rightTrigger};
+    for (int i = 0; i < PB_N; i++) PdSet(i, b[i].isPressed);
+    PdAxisSet(PX_LX, g.leftThumbstick.xAxis.value); PdAxisSet(PX_LY, g.leftThumbstick.yAxis.value);
+    PdAxisSet(PX_RX, g.rightThumbstick.xAxis.value); PdAxisSet(PX_RY, g.rightThumbstick.yAxis.value);
+    PdTouched();
+}
+static void PdAdopt(GCController *c) {            // nil = thoi dung tay cam that, hien lai nut tren man hinh
+    GCExtendedGamepad *old = gPdPhys.extendedGamepad, *g = c.extendedGamepad;
+    old.valueChangedHandler = nil; old.buttonMenu.pressedChangedHandler = nil; old.buttonOptions.pressedChangedHandler = nil;
+    if (gPdView->editing) [gPdView setEditing:NO];
+    [gPdView releaseAll]; PdReleaseAll();
+    gPdPhys = c;
+    __atomic_store_n(&gPdReal, c != nil, __ATOMIC_RELAXED);
+    PdRumbleReset();
+    gPdView.hidden = c != nil;
+    LogLine(@"TAYCAM: %@", c ? [NSString stringWithFormat:@"dung tay cam that (%@), nut tren man hinh an di", c.productCategory] : @"het tay cam that, hien lai nut tren man hinh");
+    if (!c) return;
+    c.playerIndex = GCControllerPlayerIndex1;
+    g.valueChangedHandler = ^(GCExtendedGamepad *p, GCControllerElement *e) { (void)e; PdFromReal(p); };
+    g.buttonMenu.pressedChangedHandler = ^(GCControllerButtonInput *b, float v, BOOL down) { (void)b; (void)v; if (down) PdPressMenu(); };
+    g.buttonOptions.pressedChangedHandler = ^(GCControllerButtonInput *b, float v, BOOL down) { (void)b; (void)v; PdPressView(down); };
+}
+// ---------- noi voi game ----------
+static IMP gPdOldConn, gPdOldDisc;
+static void h_padConn(id self, SEL _cmd, NSNotification *n) {
+    GCController *c = n.object;
+    if (c == gPdPhys && c) return;
+    if (!gPdPhys && c.extendedGamepad) { PdAdopt(c); return; }                    // tay thu nhat: thay cho nut tren man hinh
+    ((void (*)(id, SEL, id))gPdOldConn)(self, _cmd, n);                           // tay thu hai tro di: cua nguoi choi thu hai, de game tu nhan
+}
+static void h_padDisc(id self, SEL _cmd, NSNotification *n) {
+    if (n.object && n.object == gPdPhys) { PdAdopt(nil); return; }                // game khong biet la da rut, nen khong hien bao mat tay cam
+    ((void (*)(id, SEL, id))gPdOldDisc)(self, _cmd, n);
+}
+static void h_openPads(id self, SEL _cmd) {       // cuoi ham startApp, luc game tim tay cam co san: dua tay cam ao vao truoc man chon tay cam/cam ung
+    (void)_cmd;
+    ((void (*)(id, SEL, id))gPdOldConn)(self, sel_registerName("gameControllerDidConnect:"),
+        [NSNotification notificationWithName:@"GCControllerDidConnectNotification" object:PdController()]);
+    LogLine(@"TAYCAM: da noi tay cam ao, game nhan nut View=%d Menu=%d", gPdCtl->pad->view->changed != nil, gPdCtl->paused != nil);
+    for (GCController *c in [GCController controllers])
+        h_padConn(self, sel_registerName("gameControllerDidConnect:"), [NSNotification notificationWithName:@"GCControllerDidConnectNotification" object:c]);
+    gPdReady = YES;
+}
+static void PadInstall(void) {                    // goi luc nap dylib, truoc khi UIKit chay. Doi cong tac trong Cai dat thi mo lai game moi an, vi game khoa che do tu luc mo
     gPdRumQ = dispatch_queue_create("dos2.rung", DISPATCH_QUEUE_SERIAL);
     gPdRumble = PdRumble;
     PdController();
     Class c = NSClassFromString(@"AppDelegate");
     Method m = c ? class_getInstanceMethod(c, sel_registerName("openConnectedMFiDevices")) : NULL;
-    if (!m) { LogLine(@"TAYCAM: file chay khac ban da biet, khong bat duoc"); return; }
-    gPdOldOpen = method_setImplementation(m, (IMP)h_openPads);
+    Method mc = c ? class_getInstanceMethod(c, sel_registerName("gameControllerDidConnect:")) : NULL;
+    Method md = c ? class_getInstanceMethod(c, sel_registerName("gameControllerDidDisconnect:")) : NULL;
+    if (!m || !mc || !md) { LogLine(@"TAYCAM: file chay khac ban da biet, khong bat duoc"); return; }
+    gPdOldConn = method_setImplementation(mc, (IMP)h_padConn);
+    gPdOldDisc = method_setImplementation(md, (IMP)h_padDisc);
+    method_setImplementation(m, (IMP)h_openPads);
     NSUserDefaults *u = [NSUserDefaults standardUserDefaults];
     if ([u objectForKey:@"pad_alpha"]) gPdAlpha = fminf(fmaxf([u floatForKey:@"pad_alpha"], 0.15f), 1);
     if ([u objectForKey:@"pad_look"]) gPdLook = fminf(fmaxf([u floatForKey:@"pad_look"], 0.3f), 3);
     if ([u objectForKey:@"pad_buzz"]) gPdBuzz = (int)MIN(MAX([u integerForKey:@"pad_buzz"], 0), 2);
     [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil
-                                                  usingBlock:^(NSNotification *n) { (void)n; [gPdView releaseAll]; }];
+                                                  usingBlock:^(NSNotification *n) { (void)n; [gPdView releaseAll]; PdReleaseAll(); }];
 }
-static void PadTick(BOOL want) {                  // moi giay, luong chinh
+static void PadTick(void) {                       // moi giay, luong chinh
     if (!gPdReady) return;
-    if (!want) { if (gPdView) { [gPdView releaseAll]; [gPdView removeFromSuperview]; gPdView = nil; } return; }
     UIWindow *win = UIApplication.sharedApplication.windows.firstObject;
     UIView *game = win.rootViewController.view;
     if (!win || win.bounds.size.width < win.bounds.size.height) return;
     if (gPdView.superview != win) {
-        if (!gPdView) {
-            gPdView = [[D2PadView alloc] initWithFrame:win.bounds];
-            NSUserDefaults *u = [NSUserDefaults standardUserDefaults];
-            [gPdView setShown:[u objectForKey:@"pad_show"] ? [u boolForKey:@"pad_show"] : YES save:NO];
-            LogLine(@"TAYCAM: san sang, dang %@", gPdView->shown ? @"hien" : @"an");
-        }
+        if (!gPdView) { gPdView = [[D2PadView alloc] initWithFrame:win.bounds]; LogLine(@"TAYCAM: san sang, tay cam that=%d", gPdPhys != nil); }
         // Ngay tren lop game, duoi cac hop thoai cua iOS mo sau do
         if (game.superview == win) [win insertSubview:gPdView aboveSubview:game]; else [win addSubview:gPdView];
     }
+    gPdView.hidden = gPdPhys != nil;
     float dead = gPdGameDead ? gPdGameDead() : -1;
     if (dead >= 0 && dead < 0.9f && fabsf(dead - gPdDead) > 0.0005f) { gPdDead = dead; LogLine(@"TAYCAM: vung chet can cua game %.3f", dead); }
     static int sec = 0, polls = 0, presses = 0;

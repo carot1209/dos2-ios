@@ -11,7 +11,7 @@ Dylib vá On-Demand Resources (ODR) để chạy bản iPad của Divinity: Orig
 - Đo RAM theo từng đoạn mã và từng loại bộ nhớ đồ hoạ (v3.13, `src/DOS2Mem.h`), bỏ qua Game Center lúc mở game (v3.13, `src/DOS2GameCenter.h`).
 - Không giữ sẵn 245 MB RAM đồ hoạ, cấp từng khối 16 MB khi cần (v3.14, `src/DOS2Heap.h`).
 - Đưa dữ liệu lớn của engine sang bộ nhớ có file tạm phía sau, không tính vào hạn mức RAM của iOS (v3.15, `src/DOS2Swap.h`).
-- Tay cầm ảo bố cục Xbox trên màn hình (v3.19, `src/DOS2Pad.h`, `src/DOS2PadCore.h`): chạm nút tròn giữa cạnh trên để ẩn/hiện, giữ 0,5 giây để chỉnh vị trí, cỡ, độ rõ, tốc độ xoay và rung. Không có cần phải: vuốt chỗ trống trên màn hình để xoay (ngang) và phóng (dọc).
+- Tay cầm ảo bố cục Xbox trên màn hình (v3.19, `src/DOS2Pad.h`, `src/DOS2PadCore.h`): giữ nút tròn giữa cạnh trên 0,5 giây để chỉnh vị trí, cỡ, độ rõ, tốc độ xoay và rung. Không có cần phải: vuốt chỗ trống trên màn hình để xoay (ngang) và phóng (dọc). Nối tay cầm thật thì nút trên màn hình biến mất, game vẫn chỉ thấy một tay cầm. Game khoá chế độ tay cầm/cảm ứng từ lúc mở, nên muốn chơi cảm ứng thì tắt `pad_on` rồi mở lại game.
 - Ghi log ra `Documents/dos2odr.log` (tiền tố `[DOS2ODR]` trong syslog).
 
 Build: GitHub Actions → tab **Actions** → workflow `build-dylib` → tải artifact `DOS2ODR`.

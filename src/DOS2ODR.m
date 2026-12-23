@@ -467,7 +467,7 @@ static void FpsTick(BOOL show) {
     ProfTick(f / dt, valid && gTicks > 20, gpuBusy, (int)heat);
     WarmTick(f / dt, valid && gTicks > 20);
     LiveTick(valid);
-    @try { PadTick([[NSUserDefaults standardUserDefaults] boolForKey:@"pad_on"]); } @catch (NSException *ex) { LogLine(@"TAYCAM loi: %@", ex.reason); }
+    @try { PadTick(); } @catch (NSException *ex) { LogLine(@"TAYCAM loi: %@", ex.reason); }
     if (valid) {                                 // bo qua luc app bi treo nen / luong chinh ban nap man
         double fps = f / dt;
         if (gWinN == 0 || fps < gWinMin) gWinMin = fps;
@@ -616,7 +616,9 @@ static void MoveRootPaks(NSString *docs) {
     LogLine(@"PAK: chuyen %d file tu goc Documents; Documents/Data co %lu goi: %@", moved, (unsigned long)have.count, [have componentsJoinedByString:@","]);
 }
 
-static int PadGameMode(void) { return gEngineOK ? *(int *volatile)(kVA_InputMode + gSlide) : -1; }
+static int PadGameMode(void) {                    // hang don vi: che do; +10 = game da khoa, khong tu doi che do nua
+    return gEngineOK ? *(int *volatile)(kVA_InputMode + gSlide) + (*(uint8_t *volatile)(kVA_InputMode + 4 + gSlide) ? 0 : 10) : -1;
+}
 static float PadGameDead(void) {
     uint8_t *c = gEngineOK ? *(uint8_t *volatile *)(kVA_InputCfg + gSlide) : NULL;
     int v = c ? *(int *volatile)(c + 0x50) : -1;
@@ -677,7 +679,7 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
         if ([ud boolForKey:@"cpu_workers"]) { @try { qosOn = InstallQos(); } @catch (NSException *ex) { LogLine(@"LUONGPHU loi: %@", ex.reason); } }
         if (logOn && [ud boolForKey:@"cpu_prof"]) { @try { StartProf(docs); } @catch (NSException *ex) { LogLine(@"PROF loi: %@", ex.reason); } }
         gPdMode = PadGameMode; gPdGameDead = PadGameDead;
-        @try { PadInstall(); } @catch (NSException *ex) { LogLine(@"TAYCAM loi: %@", ex.reason); }
+        if ([ud boolForKey:@"pad_on"]) @try { PadInstall(); } @catch (NSException *ex) { LogLine(@"TAYCAM loi: %@", ex.reason); }
         @try { MoveRootPaks(docs); } @catch (NSException *ex) { LogLine(@"MoveRootPaks loi: %@", ex.reason); }
         if ([ud boolForKey:@"odr_preinstall"]) {
             @try { PreinstallTags(docs); }

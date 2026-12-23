@@ -66,7 +66,9 @@ static float PdLookStep(int ax, double dt) {      // mot lan game doc -> do gat 
     float d = gPdDead + 0.001f;
     return (float)copysign(d + fabs(v) * (1 - d), v);
 }
+static BOOL gPdReal = NO;                         // dang dung tay cam that: can phai lay thang tu tay cam, khong qua phep vuot
 static float PdLookRead(int ax) {                 // game goi moi khung, chi mot luong
+    if (__atomic_load_n(&gPdReal, __ATOMIC_RELAXED)) return PdAxisRead(ax ? PX_RY : PX_RX);
     static double last[2];
     double now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9;
     float v = PdLookStep(ax, now - last[ax]);
@@ -247,15 +249,14 @@ static void PdLoad(NSDictionary *d) {                                           
         if (!ok) continue;
         PdPos p = {[a[0] floatValue], [a[1] floatValue], [a[2] floatValue], [a[3] boolValue]};
         PdClamp(&p);
-        if (i == PC_GUIDE) p.hidden = NO;                                         // an nut nay thi khong con cach hien lai tay cam
+        if (i == PC_GUIDE) p.hidden = NO;                                         // an nut nay thi khong con cach mo bang chinh
         gPdPos[i] = p;
     }
 }
 // Nut nao nam duoi ngon tay: lay nut gan nhat tinh theo co cua no; vung nhan rong hon hinh ve mot chut
-static int PdHit(float px, float py, float W, float H, BOOL padShown, BOOL editing) {
+static int PdHit(float px, float py, float W, float H, BOOL editing) {
     int best = -1; float bd = 1;
     for (int i = 0; i < PC_N; i++) {
-        if (i != PC_GUIDE && !padShown) continue;
         if (gPdPos[i].hidden && !editing) continue;
         float s = gPdPos[i].s, dx = fabsf(px - gPdPos[i].x * W), dy = fabsf(py - gPdPos[i].y * H), m = kPd[i].kind == PK_STICK ? 12 : 9, d;
         float hw = kPd[i].w * s / 2 + m, hh = kPd[i].h * s / 2 + m;

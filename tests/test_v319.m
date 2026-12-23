@@ -82,7 +82,7 @@ int main(void) {
     for (int i = 0; i < PC_N; i++) {
         float x = gPdPos[i].x * W, y = gPdPos[i].y * H, w = kPd[i].w * gPdPos[i].s / 2, hh = kPd[i].h * gPdPos[i].s / 2;
         CHECK(x - w >= 44 && x + w <= W - 44 && y - hh >= 0 && y + hh <= H - 21, "%s nam gon trong vung an toan (%.0f,%.0f)", kPd[i].key, x, y);
-        CHECK(PdHit(x, y, W, H, YES, NO) == i, "cham giua %s trung dung nut", kPd[i].key);
+        CHECK(PdHit(x, y, W, H, NO) == i, "cham giua %s trung dung nut", kPd[i].key);
         for (int k = 0; k < i; k++) {
             float dx = fabsf(x - gPdPos[k].x * W), dy = fabsf(y - gPdPos[k].y * H), gx = dx - w - kPd[k].w / 2, gy = dy - hh - kPd[k].h / 2;
             BOOL round = kPd[i].kind != PK_PILL && kPd[k].kind != PK_PILL;
@@ -93,10 +93,9 @@ int main(void) {
 #define Y(a) (gPdPos[a].y)
     CHECK(X(PC_LS) < X(PC_DP) && Y(PC_LS) < Y(PC_DP) && Y(PC_R3) > Y(PC_A) && Y(PC_LT) < Y(PC_LB) && Y(PC_RT) < Y(PC_RB), "thu tu can, D-pad, co bop nhu tay Xbox");
     CHECK(Y(PC_Y) < Y(PC_X) && X(PC_X) < X(PC_Y) && X(PC_B) > X(PC_Y) && Y(PC_A) > Y(PC_X) && X(PC_VIEW) < X(PC_GUIDE) && X(PC_MENU) > X(PC_GUIDE), "Y tren, X trai, B phai, A duoi; View trai, Menu phai");
-    CHECK(PdHit(W * 0.42f, H * 0.6f, W, H, YES, NO) == -1, "giua man hinh khong co nut");
-    CHECK(PdHit(X(PC_A) * W, Y(PC_A) * H, W, H, NO, NO) == -1 && PdHit(X(PC_GUIDE) * W, Y(PC_GUIDE) * H, W, H, NO, NO) == PC_GUIDE, "dang an thi chi con nut an/hien");
+    CHECK(PdHit(W * 0.42f, H * 0.6f, W, H, NO) == -1, "giua man hinh khong co nut");
     gPdPos[PC_A].hidden = YES;
-    CHECK(PdHit(X(PC_A) * W, Y(PC_A) * H, W, H, YES, NO) == -1 && PdHit(X(PC_A) * W, Y(PC_A) * H, W, H, YES, YES) == PC_A, "nut bi an: khong bam duoc, nhung van chon duoc khi chinh");
+    CHECK(PdHit(X(PC_A) * W, Y(PC_A) * H, W, H, NO) == -1 && PdHit(X(PC_A) * W, Y(PC_A) * H, W, H, YES) == PC_A, "nut bi an: khong bam duoc, nhung van chon duoc khi chinh");
 
     gPdPos[PC_LS] = (PdPos){0.25f, 0.6f, 1.4f, NO};
     NSData *js = [NSPropertyListSerialization dataWithPropertyList:PdSave() format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
@@ -134,6 +133,7 @@ int main(void) {
     CHECK(PdLookAxis(3, 2) == -1 && PdLookAxis(20, 12) == 0 && PdLookAxis(5, -20) == 1, "vuot ngang la xoay, doc la phong, cham nhe khong tinh");
     PdLookAdd(1, 30); usleep(20000); CHECK(Val(G(G(g, "rightThumbstick"), "yAxis")) > 0.27f && Val(G(G(g, "rightThumbstick"), "xAxis")) == 0, "vuot len: game thay can phai day len");
     PdReleaseAll(); CHECK(Val(G(G(g, "rightThumbstick"), "yAxis")) == 0, "nha het thi camera dung");
+    gPdReal = YES; PdAxisSet(PX_RX, -0.7f); CHECK(Eq(Val(G(G(g, "rightThumbstick"), "xAxis")), -0.7f) && Eq(Val(G(G(g, "rightThumbstick"), "xAxis")), -0.7f), "tay cam that: can phai di thang, giu nguyen"); gPdReal = NO; PdReleaseAll();
     gPdLook = 2; CHECK(PdFull(0) == 240, "toc xoay gap doi thi vuot nua quang duong"); gPdLook = 1;
 
     // hai luong cung luc: khong mat nut va khong vang

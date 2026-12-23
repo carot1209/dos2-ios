@@ -8,7 +8,7 @@ static void LogLine(NSString *fmt, ...) {
 }
 #import "DOS2Pad.h"
 #define CHECK(c, t) do { BOOL ok_ = (c); [gRes appendFormat:@"%@ %@\n", ok_ ? @"DAT " : @"HONG", t]; if (!ok_) gBad++; } while (0)
-static id gGot; static int gMenu = 0, gView = 0;
+static NSMutableArray *gGot; static int gMenu = 0, gView = 0;
 @interface Game : UIView
 @end
 @implementation Game
@@ -23,6 +23,38 @@ static id gGot; static int gMenu = 0, gView = 0;
 @interface AppDelegate : UIResponder <UIApplicationDelegate>
 @property (nonatomic, strong) UIWindow *window;
 @end
+// tay cam that gia: co dung nhung ham ma DOS2Pad.h doc tu GCController
+@interface TBtn : NSObject
+@property BOOL isPressed; @property float value; @property (copy) void (^pressedChangedHandler)(id, float, BOOL);
+@end
+@implementation TBtn
+@end
+@interface TStick : NSObject
+@property (strong) TBtn *xAxis, *yAxis, *up, *down, *left, *right;
+@end
+@implementation TStick
+- (instancetype)init { self = [super init]; self.xAxis = [TBtn new]; self.yAxis = [TBtn new]; self.up = [TBtn new]; self.down = [TBtn new]; self.left = [TBtn new]; self.right = [TBtn new]; return self; }
+@end
+@interface TPad : NSObject
+@property (strong) TBtn *buttonA, *buttonB, *buttonX, *buttonY, *leftShoulder, *rightShoulder, *leftThumbstickButton, *rightThumbstickButton, *leftTrigger, *rightTrigger, *buttonMenu, *buttonOptions;
+@property (strong) TStick *dpad, *leftThumbstick, *rightThumbstick;
+@property (copy) void (^valueChangedHandler)(id, id);
+@end
+@implementation TPad
+- (instancetype)init {
+    self = [super init];
+    for (NSString *k in @[@"buttonA", @"buttonB", @"buttonX", @"buttonY", @"leftShoulder", @"rightShoulder", @"leftThumbstickButton", @"rightThumbstickButton", @"leftTrigger", @"rightTrigger", @"buttonMenu", @"buttonOptions"]) [self setValue:[TBtn new] forKey:k];
+    for (NSString *k in @[@"dpad", @"leftThumbstick", @"rightThumbstick"]) [self setValue:[TStick new] forKey:k];
+    return self;
+}
+@end
+@interface TCtl : NSObject
+@property (strong) TPad *extendedGamepad; @property NSInteger playerIndex; @property (readonly) NSString *productCategory; @property (strong) id haptics;
+@end
+@implementation TCtl
+- (instancetype)init { self = [super init]; self.extendedGamepad = [TPad new]; return self; }
+- (NSString *)productCategory { return @"Thu"; }
+@end
 static void Shot(NSString *n) {
     UIView *w = gPdView.window;
     [w layoutIfNeeded];
@@ -36,10 +68,12 @@ static UIView *Hit(CGPoint p) { return [UIApplication.sharedApplication.delegate
 @implementation AppDelegate
 - (void)openConnectedMFiDevices { }
 - (void)gameControllerDidConnect:(NSNotification *)n {
-    gGot = n.object; D2PadController *c = gGot;
+    [gGot addObject:n.object]; if (n.object != gPdCtl) return;
+    D2PadController *c = n.object;
     [c setControllerPausedHandler:^(id x) { (void)x; gMenu++; }];
     [c->pad->view setPressedChangedHandler:^(id b, float v, BOOL p) { (void)b; (void)v; gView += p ? 1 : 10; }];
 }
+- (void)gameControllerDidDisconnect:(NSNotification *)n { [gGot removeObject:n.object]; }
 - (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)o {
     (void)app; (void)o;
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
@@ -57,13 +91,13 @@ static UIView *Hit(CGPoint p) { return [UIApplication.sharedApplication.delegate
     [gRes writeToFile:[gDir stringByAppendingPathComponent:@"ketqua.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 - (void)run {
-    PadTick(YES);
+    PadTick();
     CHECK(!gPdView, @"game chua khoi dong xong thi chua hien gi");
-    [self openConnectedMFiDevices]; PadTick(YES); Wait(0.3);
+    [self openConnectedMFiDevices]; PadTick(); Wait(0.3);
     CGSize z = gPdView.bounds.size;
     [gRes appendFormat:@"man hinh %.0fx%.0f, tai tho %.0f/%.0f\n", z.width, z.height, gPdView.safeAreaInsets.left, gPdView.safeAreaInsets.right];
-    CHECK(z.width > z.height && gPdView->shown && gGot == PdController(), @"tay cam hien va da dua vao game");
-    Shot(@"1_hien.png");
+    CHECK(z.width > z.height && !gPdView.hidden && gGot.count == 1 && gGot[0] == PdController(), @"tay cam hien, game thay dung mot tay cam ngay luc khoi dong");
+    Shot(@"1_choi.png");
     CHECK(Hit(CGPointMake(z.width * 0.42, z.height * 0.6)) == gPdView, @"dang hien: cham vao giua khong lot xuong game");
     id f1 = [NSObject new], f2 = [NSObject new], f3 = [NSObject new];
     CGPoint s = At(PC_LS); [gPdView down:f1 at:s]; [gPdView move:f1 at:CGPointMake(s.x + 60, s.y - 60)];
@@ -87,38 +121,48 @@ static UIView *Hit(CGPoint p) { return [UIApplication.sharedApplication.delegate
     [gPdView up:f5 at:CGPointMake(o.x + 50, o.y) cancelled:NO]; CHECK(!gPdView->lookFinger && gPdOwe[0] <= PdFull(0) * 0.08 + 0.01, @"nha tay thi thoi xoay"); [gPdView up:f1 at:s cancelled:NO]; [gPdView up:f6 at:o cancelled:NO];
     [gPdView down:f1 at:At(PC_B)]; [[NSNotificationCenter defaultCenter] postNotificationName:UIApplicationWillResignActiveNotification object:nil];
     CHECK(!gPdDown[PB_B], @"roi game thi nha het nut");
-    Tap(PC_GUIDE); CHECK(!gPdView->shown && ![NSUserDefaults.standardUserDefaults boolForKey:@"pad_show"], @"cham nut tron: an");
-    CHECK([Hit(CGPointMake(z.width * 0.42, z.height * 0.6)) isKindOfClass:[Game class]] && [Hit(At(PC_A)) isKindOfClass:[Game class]] && Hit(At(PC_GUIDE)) == gPdView, @"dang an: cham di thang vao game, tru nut tron");
-    Wait(0.2); Shot(@"3_an.png");
-    Tap(PC_GUIDE); CHECK(gPdView->shown, @"cham lai: hien");
+    Tap(PC_GUIDE); CHECK(!gPdView->editing && !gPdView.hidden, @"cham nhanh nut tron: khong mo bang chinh, khong an tay cam");
     [gPdView down:f1 at:At(PC_GUIDE)]; Wait(0.8); [gPdView up:f1 at:At(PC_GUIDE) cancelled:NO];
-    CHECK(gPdView->editing && gPdView->shown, @"giu nut tron: vao che do chinh");
+    CHECK(gPdView->editing, @"giu nut tron: vao che do chinh");
     CGPoint a = At(PC_A); [gPdView down:f1 at:a]; [gPdView move:f1 at:CGPointMake(a.x - 30, a.y + 40)]; [gPdView up:f1 at:a cancelled:NO];
     CHECK(fabs(At(PC_A).x - a.x + 30) < 1 && fabs(At(PC_A).y - a.y - 40) < 1 && !gPdDown[PB_A], @"keo nut A, khong bam nham vao game");
     gPdView->sSize.value = 1.5; [gPdView onSize]; CHECK(fabs(gPdPos[PC_A].s - 1.5) < 0.01 && gPdPos[PC_B].s < 1.2, @"doi co rieng nut A");
-    Shot(@"4_chinh.png"); Tap(PC_VIEW); [gPdView onHide]; Wait(0.2); Shot(@"5_an_mot_nut.png");
+    Shot(@"3_chinh.png"); Tap(PC_VIEW); [gPdView onHide]; Wait(0.2); Shot(@"4_an_mot_nut.png");
     CHECK([gPdView->bHide.titleLabel.text isEqualToString:@"Hiện nút"] && gPdView->bHide.titleLabel.bounds.size.width > 20, @"nut an/hien co chu");
     gPdView->panelOff = CGPointMake(-120, 40); [gPdView place]; CHECK(fabs(gPdView->panel.center.x - z.width / 2 + 120) < 1, @"doi bang chinh sang cho khac");
     gPdView->sLook.value = 2; [gPdView onLook]; [gPdView onBuzz]; CHECK(gPdBuzz == 2 && [NSUserDefaults.standardUserDefaults floatForKey:@"pad_look"] == 2, @"doi muc rung, luu toc xoay"); [gPdView onDone];
-    CHECK(!gPdView->editing && PdHit(At(PC_VIEW).x, At(PC_VIEW).y, z.width, z.height, YES, NO) != PC_VIEW, @"nut View da an");
+    CHECK(!gPdView->editing && PdHit(At(PC_VIEW).x, At(PC_VIEW).y, z.width, z.height, NO) != PC_VIEW, @"nut View da an");
     float ax = gPdPos[PC_A].x; [gPdView loadLayout]; CHECK(fabsf(gPdPos[PC_A].x - ax) < 0.001 && gPdPos[PC_VIEW].hidden, @"mo lai van con bo cuc da chinh");
     [gPdView setEditing:YES]; [gPdView onReset]; CHECK(gPdPos[PC_VIEW].hidden, @"dat lai phai bam hai lan"); [gPdView onReset]; CHECK(!gPdPos[PC_VIEW].hidden && fabs(gPdPos[PC_A].s - 1) < 0.2, @"dat lai ve mac dinh"); [gPdView onDone];
     UIAlertController *al = [UIAlertController alertControllerWithTitle:@"thu" message:nil preferredStyle:UIAlertControllerStyleAlert];
-    [self.window.rootViewController presentViewController:al animated:NO completion:nil]; Wait(0.5); PadTick(YES);
+    [self.window.rootViewController presentViewController:al animated:NO completion:nil]; Wait(0.5); PadTick();
     UIView *top = Hit(CGPointMake(z.width / 2, z.height / 2)); BOOL under = ![top isDescendantOfView:gPdView];
     CHECK(under, @"hop thoai cua iOS nam tren tay cam"); [al dismissViewControllerAnimated:NO completion:nil];
     for (int i = 0; i < 30 && [Hit(CGPointMake(100, 100)) isDescendantOfView:gPdView] == NO; i++) Wait(0.1);          // cho hop thoai dong han
-    UIView *pad = gPdView; PadTick(NO); UIView *h = Hit(CGPointMake(100, 100));
-    [gRes appendFormat:@"  sau khi tat, cham (100,100) roi vao %@\n", NSStringFromClass([h class])];
-    CHECK(!gPdView && !pad.superview, @"tat trong Cai dat: go han"); CHECK([h isKindOfClass:[Game class]], @"tat roi thi cham vao thang game");
-    PadTick(YES); CHECK(gPdView.superview && gPdView->shown, @"bat lai duoc");
+    // ---------- tay cam that ----------
+    AppDelegate *ad = self; NSNotification *(^nt)(id) = ^(id c) { return [NSNotification notificationWithName:@"x" object:c]; };
+    TCtl *t1 = [TCtl new], *t2 = [TCtl new]; TPad *g1 = t1.extendedGamepad;
+    [gPdView down:f1 at:At(PC_B)]; [ad gameControllerDidConnect:nt(t1)]; PadTick();
+    CHECK(gGot.count == 1 && gPdView.hidden && !gPdDown[PB_B], @"noi tay cam that: nut bien mat, game van chi thay mot tay cam");
+    [gPdView up:f1 at:s cancelled:NO]; Wait(0.2); Shot(@"5_tay_that.png");
+    UIView *h = Hit(CGPointMake(100, 100)); [gRes appendFormat:@"  cham (100,100) roi vao %@\n", NSStringFromClass([h class])];
+    CHECK([h isKindOfClass:[Game class]], @"dang dung tay cam that: lop phu khong chan man hinh");
+    g1.buttonA.isPressed = YES; g1.dpad.left.isPressed = YES; g1.rightThumbstick.xAxis.value = -0.5; g1.leftThumbstick.yAxis.value = 0.9; g1.valueChangedHandler(g1, nil);
+    CHECK([gPdCtl->pad->b[PB_A] isPressed] && [gPdCtl->pad->b[PB_LEFT] isPressed] && PdAxisRead(PX_LY) > 0.89 && [(D2PadAxis *)gPdCtl->pad->rs->x value] == -0.5f, @"nut va can cua tay that toi game qua tay ao");
+    int m0 = gMenu, v0 = gView; g1.buttonMenu.pressedChangedHandler(nil, 1, YES); g1.buttonMenu.pressedChangedHandler(nil, 0, NO); g1.buttonOptions.pressedChangedHandler(nil, 1, YES); g1.buttonOptions.pressedChangedHandler(nil, 0, NO);
+    CHECK(gMenu == m0 + 1 && gView == v0 + 11, @"Menu va View cua tay that");
+    [ad gameControllerDidConnect:nt(t1)]; CHECK(gGot.count == 1, @"bao noi hai lan khong tao them tay");
+    [ad gameControllerDidConnect:nt(t2)]; CHECK(gGot.count == 2, @"tay that thu hai: vao game nhu nguoi choi hai"); [ad gameControllerDidDisconnect:nt(t2)]; CHECK(gGot.count == 1, @"rut tay thu hai");
+    [ad gameControllerDidDisconnect:nt(t1)]; PadTick();
+    CHECK(gGot.count == 1 && !gPdView.hidden && !gPdDown[PB_A] && PdAxisRead(PX_LY) == 0 && !g1.valueChangedHandler, @"rut tay that: nut hien lai, khong ket nut nao, game khong thay mat tay cam");
+    [gPdView down:f1 at:At(PC_A)]; CHECK(gPdDown[PB_A], @"nut tren man hinh lai dung duoc"); [gPdView up:f1 at:s cancelled:NO];
     PdRumble(0, 0.8f); PdRumble(1, 0); Wait(0.2);
 }
 @end
 int main(int argc, char **argv) {
     @autoreleasepool {
-        gRes = [NSMutableString string]; gDir = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-        for (NSString *k in @[@"pad_layout", @"pad_show", @"pad_alpha", @"pad_buzz", @"pad_look"]) [NSUserDefaults.standardUserDefaults removeObjectForKey:k];
+        gRes = [NSMutableString string]; gGot = [NSMutableArray array]; gDir = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+        for (NSString *k in @[@"pad_layout", @"pad_alpha", @"pad_buzz", @"pad_look"]) [NSUserDefaults.standardUserDefaults removeObjectForKey:k];
         PadInstall();
         return UIApplicationMain(argc, argv, nil, @"AppDelegate");
     }
