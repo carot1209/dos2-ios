@@ -83,9 +83,10 @@ static UIView *Hit(CGPoint p) { return [UIApplication.sharedApplication.delegate
     g.startPoint = CGPointMake(0, 0.2); g.endPoint = CGPointMake(0.9, 0.3);
     [vc.view.layer addSublayer:g];
     self.window.rootViewController = vc; [self.window makeKeyAndVisible];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ @try { [self run]; } @catch (NSException *e) { CHECK(NO, e.description); } [self finish]; });
+    [self performSelector:@selector(chay) withObject:nil afterDelay:2];          // khong dung dispatch_after: hang doi chinh bi chiem thi hop thoai khong dong duoc
     return YES;
 }
+- (void)chay { @try { [self run]; } @catch (NSException *e) { CHECK(NO, e.description); } [self finish]; }
 - (void)finish {
     [gRes appendString:gBad ? @"KET QUA HONG\n" : @"KET QUA DAT\n"];
     [gRes writeToFile:[gDir stringByAppendingPathComponent:@"ketqua.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
@@ -138,7 +139,8 @@ static UIView *Hit(CGPoint p) { return [UIApplication.sharedApplication.delegate
     [self.window.rootViewController presentViewController:al animated:NO completion:nil]; Wait(0.5); PadTick();
     UIView *top = Hit(CGPointMake(z.width / 2, z.height / 2)); BOOL under = ![top isDescendantOfView:gPdView];
     CHECK(under, @"hop thoai cua iOS nam tren tay cam"); [al dismissViewControllerAnimated:NO completion:nil];
-    for (int i = 0; i < 30 && [Hit(CGPointMake(100, 100)) isDescendantOfView:gPdView] == NO; i++) Wait(0.1);          // cho hop thoai dong han
+    for (int i = 0; i < 50 && self.window.rootViewController.presentedViewController; i++) Wait(0.1);
+    Wait(0.5); CHECK(!self.window.rootViewController.presentedViewController, @"hop thoai thu da dong");
     // ---------- tay cam that ----------
     AppDelegate *ad = self; NSNotification *(^nt)(id) = ^(id c) { return [NSNotification notificationWithName:@"x" object:c]; };
     TCtl *t1 = [TCtl new], *t2 = [TCtl new]; TPad *g1 = t1.extendedGamepad;
