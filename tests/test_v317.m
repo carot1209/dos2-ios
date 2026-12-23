@@ -116,7 +116,7 @@ int main(void) {
         CHECK(gDynBytes == (int64_t)TH * IT * 4096, "dem dung dung luong: %lld", gDynBytes);
         CHECK(![gOut containsString:@"cho qua"], "khong lan nao phai cho qua");
         QueueTick10(100); (void)DynBuf(dev, 1 << 20); (void)DynCB(q); QueueTick10(110);
-        CHECK([gOut containsString:@"HANGDOI 10s: chep"], "co dong HANGDOI 10s");
+        CHECK([gOut containsString:@"lenh/khung (chep"], "co dong HANGDOI 10s");
 
         // ---- chi phi ----
         double c1 = 0, c0 = 0;
