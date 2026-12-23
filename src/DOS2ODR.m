@@ -625,6 +625,19 @@ static float PadGameDead(void) {
     return v >= 0 && v < 32767 ? v / 32767.0f : -1;
 }
 
+static void *(*gCamOld)(void *, void *, void *, void *);
+static void *h_camUpdate(void *cam, void *a, void *b, void *c) {   // luong game, moi khung
+    float *sp = (float *)((uint8_t *)cam + 0x420), want = PdCamSpeed(*sp, PadGameMode() % 10 == 1);
+    if (*sp != want) *sp = want;
+    return gCamOld(cam, a, b, c);
+}
+static void PadCamera(void) {                     // nang toc do xoay toi da khi vuot; khong khop thi thoi, van xoay duoc nhung cham hon
+    uint64_t *slot = (uint64_t *)(kVA_CamVt + 0x30 + gSlide), fn = kVA_CamUpdate + gSlide;
+    BOOL ok = gEngineOK && CodeAt(kVA_CamUpdate) == 0xd10703ff && *slot == fn;
+    if (ok) { gCamOld = (void *(*)(void *, void *, void *, void *))fn; __atomic_store_n(slot, (uint64_t)h_camUpdate, __ATOMIC_RELEASE); }
+    LogLine(@"TAYCAM: nang toc do xoay camera=%d", ok);
+}
+
 __attribute__((constructor)) static void DOS2ODRInit(void) {
     @autoreleasepool {
         NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
@@ -679,7 +692,7 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
         if ([ud boolForKey:@"cpu_workers"]) { @try { qosOn = InstallQos(); } @catch (NSException *ex) { LogLine(@"LUONGPHU loi: %@", ex.reason); } }
         if (logOn && [ud boolForKey:@"cpu_prof"]) { @try { StartProf(docs); } @catch (NSException *ex) { LogLine(@"PROF loi: %@", ex.reason); } }
         gPdMode = PadGameMode; gPdGameDead = PadGameDead;
-        if ([ud boolForKey:@"pad_on"]) @try { PadInstall(); } @catch (NSException *ex) { LogLine(@"TAYCAM loi: %@", ex.reason); }
+        if ([ud boolForKey:@"pad_on"]) @try { PadInstall(); PadCamera(); } @catch (NSException *ex) { LogLine(@"TAYCAM loi: %@", ex.reason); }
         @try { MoveRootPaks(docs); } @catch (NSException *ex) { LogLine(@"MoveRootPaks loi: %@", ex.reason); }
         if ([ud boolForKey:@"odr_preinstall"]) {
             @try { PreinstallTags(docs); }
@@ -710,7 +723,7 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
             orig_itemattr = Swz([NSFileManager class], @selector(attributesOfItemAtPath:error:), (IMP)h_itemattr);
             orig_enum = Swz([NSFileManager class], @selector(enumeratorAtURL:includingPropertiesForKeys:options:errorHandler:), (IMP)h_enum);
         }
-        LogLine(@"Loaded v3.19. odr_bypass=%d fake_free=%d log_tung_file=%d auto_empty=%d fps=%d ha_khi_nong=%d nhip_server=%d gc_skip=%d mem_trace=%d heap_grow=%d swap=%d cpu_prof=%d gpu_queue=%d cpu_workers=%d pad_on=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty, gFpsWant, gThermalCap, gServerWant, [ud boolForKey:@"gc_skip"], [ud boolForKey:@"mem_trace"], [ud boolForKey:@"gfx_heap_grow"], gSwapOn, gPfFd >= 0, gQueueOn ? gQueueSlots : 32, qosOn, [ud boolForKey:@"pad_on"]);
+        LogLine(@"Loaded v3.20. odr_bypass=%d fake_free=%d log_tung_file=%d auto_empty=%d fps=%d ha_khi_nong=%d nhip_server=%d gc_skip=%d mem_trace=%d heap_grow=%d swap=%d cpu_prof=%d gpu_queue=%d cpu_workers=%d pad_on=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty, gFpsWant, gThermalCap, gServerWant, [ud boolForKey:@"gc_skip"], [ud boolForKey:@"mem_trace"], [ud boolForKey:@"gfx_heap_grow"], gSwapOn, gPfFd >= 0, gQueueOn ? gQueueSlots : 32, qosOn, [ud boolForKey:@"pad_on"]);
         LogLine(@"ODR dir   = %@", gOdrDir);
         LogLine(@"bundle Data = %s", gBD);
         LogLine(@"docs   Data = %s", gDD);

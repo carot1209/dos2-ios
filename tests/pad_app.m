@@ -104,9 +104,8 @@ static UIView *Hit(CGPoint p) { return [UIApplication.sharedApplication.delegate
     CGPoint s = At(PC_LS); [gPdView down:f1 at:s]; [gPdView move:f1 at:CGPointMake(s.x + 60, s.y - 60)];
     [gPdView down:f2 at:At(PC_A)]; [gPdView down:f3 at:At(PC_RT)];
     CHECK(PdAxisRead(PX_LX) > 0.6 && PdAxisRead(PX_LY) > 0.6 && gPdDown[PB_A] && gPdDown[PB_RT], @"ba ngon tay cung luc: can trai + A + RT");
-    CGPoint d = At(PC_DP); id f4 = [NSObject new]; [gPdView down:f4 at:CGPointMake(d.x, d.y - 35)];
-    CHECK(gPdDown[PB_UP] && !gPdDown[PB_DOWN], @"D-pad len"); [gPdView move:f4 at:CGPointMake(d.x + 35, d.y)];
-    CHECK(!gPdDown[PB_UP] && gPdDown[PB_RIGHT], @"truot sang phai tren D-pad");
+    id f4 = [NSObject new]; [gPdView down:f4 at:At(PC_UP)]; Wait(0.6);
+    CHECK(gPdDown[PB_UP] && !gPdDown[PB_DOWN] && !gPdDown[PB_LEFT] && !gPdDown[PB_RIGHT], @"giu nut len: game thay giu suot, ba huong kia khong dinh");
     Shot(@"2_dang_bam.png");
     for (id f in @[f1, f2, f3, f4]) [gPdView up:f at:s cancelled:NO];
     int still = 0; for (int i = 0; i < PB_N; i++) still += gPdDown[i];
@@ -147,7 +146,7 @@ static UIView *Hit(CGPoint p) { return [UIApplication.sharedApplication.delegate
     [gPdView down:f1 at:At(PC_B)]; [ad gameControllerDidConnect:nt(t1)]; PadTick();
     CHECK(gGot.count == 1 && gPdView.hidden && !gPdDown[PB_B], @"noi tay cam that: nut bien mat, game van chi thay mot tay cam");
     [gPdView up:f1 at:s cancelled:NO]; Wait(0.2); Shot(@"5_tay_that.png");
-    UIView *h = Hit(CGPointMake(100, 100)); [gRes appendFormat:@"  cham (100,100) roi vao %@\n", NSStringFromClass([h class])];
+    UIView *h = Hit(CGPointMake(100, 100)); for (UIView *q = h; q; q = q.superview) [gRes appendFormat:@"  cham (100,100): %@ %@\n", NSStringFromClass([q class]), NSStringFromCGRect(q.frame)];
     CHECK([h isKindOfClass:[Game class]], @"dang dung tay cam that: lop phu khong chan man hinh");
     g1.buttonA.isPressed = YES; g1.dpad.left.isPressed = YES; g1.rightThumbstick.xAxis.value = -0.5; g1.leftThumbstick.yAxis.value = 0.9; g1.valueChangedHandler(g1, nil);
     CHECK([gPdCtl->pad->b[PB_A] isPressed] && [gPdCtl->pad->b[PB_LEFT] isPressed] && PdAxisRead(PX_LY) > 0.89 && [(D2PadAxis *)gPdCtl->pad->rs->x value] == -0.5f, @"nut va can cua tay that toi game qua tay ao");

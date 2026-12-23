@@ -92,7 +92,7 @@ static void PdShape(UIBezierPath *p, BOOL on, UIColor *line) {
             UIBezierPath *p = trig ? [UIBezierPath bezierPathWithRoundedRect:r byRoundingCorners:UIRectCornerTopLeft | UIRectCornerTopRight cornerRadii:CGSizeMake(h * 0.5, h * 0.5)]
                                    : [UIBezierPath bezierPathWithRoundedRect:r cornerRadius:h * 0.42];
             PdShape(p, on, line);
-            PdText(idx == PC_R3 ? @"R3" : @[@"LT", @"LB", @"", @"", @"RT", @"RB"][idx], r, h * 0.42, ink);
+            PdText(idx == PC_R3 ? @"R3" : @[@"LT", @"LB", @"", @"RT", @"RB"][idx], r, h * 0.42, ink);
             break;
         }
         case PK_ROUND: {
@@ -104,25 +104,14 @@ static void PdShape(UIBezierPath *p, BOOL on, UIColor *line) {
             PdText(nm[idx - PC_Y], r, h * 0.50, on ? UIColor.blackColor : c);
             break;
         }
-        case PK_DPAD: {
-            PdShape([UIBezierPath bezierPathWithOvalInRect:r], NO, [line colorWithAlphaComponent:0.35]);
-            CGFloat a = w * 0.155, b = w * 0.40;  // nua be day va do dai canh
-            const CGFloat q[12][2] = {{-a, -b}, {a, -b}, {a, -a}, {b, -a}, {b, a}, {a, a}, {a, b}, {-a, b}, {-a, a}, {-b, a}, {-b, -a}, {-a, -a}};
-            UIBezierPath *p = [UIBezierPath bezierPath];
-            for (int i = 0; i < 12; i++) { CGPoint z = CGPointMake(cx + q[i][0], cy + q[i][1]); if (i) [p addLineToPoint:z]; else [p moveToPoint:z]; }
-            [p closePath]; p.lineJoinStyle = kCGLineJoinRound;
-            PdShape(p, NO, line);
-            const int bt[4] = {PB_UP, PB_DOWN, PB_LEFT, PB_RIGHT};
-            const CGFloat v[4][2] = {{0, -1}, {0, 1}, {-1, 0}, {1, 0}};
-            for (int i = 0; i < 4; i++) {
-                CGFloat ux = v[i][0], uy = v[i][1], t = w * 0.075, m = w * 0.29;
-                UIBezierPath *g = [UIBezierPath bezierPath];
-                [g moveToPoint:CGPointMake(cx + ux * (m + t), cy + uy * (m + t))];
-                [g addLineToPoint:CGPointMake(cx + ux * (m - t) + uy * t, cy + uy * (m - t) + ux * t)];
-                [g addLineToPoint:CGPointMake(cx + ux * (m - t) - uy * t, cy + uy * (m - t) - ux * t)];
-                [g closePath];
-                [[UIColor colorWithWhite:1 alpha:__atomic_load_n(&gPdDown[bt[i]], __ATOMIC_RELAXED) ? 1 : 0.45] setFill]; [g fill];
-            }
+        case PK_ARROW: {
+            PdShape([UIBezierPath bezierPathWithOvalInRect:r], on, line);
+            const CGFloat v[4][2] = {{0, -1}, {0, 1}, {-1, 0}, {1, 0}}, t = w * 0.19, ux = v[idx - PC_UP][0], uy = v[idx - PC_UP][1];
+            UIBezierPath *g = [UIBezierPath bezierPath];
+            [g moveToPoint:CGPointMake(cx + ux * t, cy + uy * t)];
+            [g addLineToPoint:CGPointMake(cx - ux * t * 0.7 + uy * t, cy - uy * t * 0.7 + ux * t)];
+            [g addLineToPoint:CGPointMake(cx - ux * t * 0.7 - uy * t, cy - uy * t * 0.7 - ux * t)];
+            [g closePath]; [ink setFill]; [g fill];
             break;
         }
         case PK_STICK: {
@@ -223,19 +212,13 @@ static D2PadView *gPdView;
 }
 // ---------- cham ----------
 - (void)light:(int)i on:(BOOL)on { ctl[i]->on = on; [ctl[i] setNeedsDisplay]; }
-- (void)track:(int)i at:(CGPoint)p {              // can gat va D-pad: cap nhat theo vi tri ngon tay
+- (void)track:(int)i at:(CGPoint)p {              // can gat: cap nhat theo vi tri ngon tay
     CGSize z = self.bounds.size;
     float dx = p.x - gPdPos[i].x * z.width, dy = p.y - gPdPos[i].y * z.height, r = kPd[i].w * gPdPos[i].s / 2;
-    if (kPd[i].kind == PK_STICK) {
-        if (hypot(p.x - downP[i].x, p.y - downP[i].y) > 12) downAt[i] = 0;
-        float x, y; PdStickValue(dx, dy, r, &x, &y);
-        PdAxisSet(PX_LX, x); PdAxisSet(PX_LY, y);
-        ctl[i]->kx = x; ctl[i]->ky = y;
-    } else {
-        int b = PdDpadBits(dx, dy, r); BOOL hit = NO;
-        for (int k = 0; k < 4; k++) hit |= PdSet(PB_UP + k, (b >> k) & 1);
-        if (hit) PdTapBuzz();
-    }
+    if (hypot(p.x - downP[i].x, p.y - downP[i].y) > 12) downAt[i] = 0;
+    float x, y; PdStickValue(dx, dy, r, &x, &y);
+    PdAxisSet(PX_LX, x); PdAxisSet(PX_LY, y);
+    ctl[i]->kx = x; ctl[i]->ky = y;
     [ctl[i] setNeedsDisplay];
 }
 - (void)press:(int)i at:(CGPoint)p {
@@ -247,7 +230,6 @@ static D2PadView *gPdView;
             [self light:i on:clicked[i]];
             [self track:i at:p];
             break;
-        case PK_DPAD: [self track:i at:p]; break;
         case PK_SMALL:
             if (i == PC_VIEW) PdPressView(YES); else PdPressMenu();
             gPdPresses++; PdTapBuzz(); [self light:i on:YES];
@@ -265,7 +247,6 @@ static D2PadView *gPdView;
             lastTap[i] = !clicked[i] && CACurrentMediaTime() - downAt[i] < 0.20 ? CACurrentMediaTime() : 0;   // chi cham nhanh, khong keo, moi tinh la cham thu nhat
             clicked[i] = NO;
             break;
-        case PK_DPAD: for (int k = 0; k < 4; k++) PdSet(PB_UP + k, NO); break;
         case PK_SMALL: if (i == PC_VIEW) PdPressView(NO); break;
         default: PdSet(kPd[i].btn, NO);
     }
@@ -292,7 +273,7 @@ static D2PadView *gPdView;
         return;
     }
     if (i < 0) {                                  // cho trong = vuot man hinh; ngon thu hai thi bo qua
-        if (!lookFinger) { lookFinger = f; lookFrom = lookLast = p; lookAxis = -1; }
+        if (!lookFinger) { lookFinger = f; lookFrom = lookLast = p; lookAxis = -1; PdLookEnd(0); }
         return;
     }
     [self.fingers setObject:@(i) forKey:f];
@@ -302,9 +283,17 @@ static D2PadView *gPdView;
 }
 - (void)look:(CGPoint)p {
     if (lookAxis < 0) {
+        CGPoint o = lookFrom;
         lookAxis = PdLookAxis(p.x - lookFrom.x, p.y - lookFrom.y);
-        lookLast = p;                             // bo 6 diem dau, de cham nhe khong lam giat camera
+        lookLast = lookFrom = p;                  // bo 6 diem dau, de cham nhe khong lam giat camera
+        if (lookAxis < 0) lookFrom = o;
         return;
+    }
+    float dx = p.x - lookFrom.x, dy = p.y - lookFrom.y;
+    if (hypotf(dx, dy) >= 24) {
+        int a = PdLookTurn(lookAxis, dx, dy);
+        if (a != lookAxis) PdLookEnd(0);
+        lookAxis = a; lookFrom = p;
     }
     PdLookAdd(lookAxis, lookAxis ? lookLast.y - p.y : p.x - lookLast.x);
     lookLast = p;
@@ -317,7 +306,7 @@ static D2PadView *gPdView;
     if (editing) {
         gPdPos[i].x = (p.x + dragOff.x) / z.width; gPdPos[i].y = (p.y + dragOff.y) / z.height; PdClamp(&gPdPos[i]);
         ctl[i].center = CGPointMake(gPdPos[i].x * z.width, gPdPos[i].y * z.height);
-    } else if (kPd[i].kind == PK_STICK || kPd[i].kind == PK_DPAD) [self track:i at:p];
+    } else if (kPd[i].kind == PK_STICK) [self track:i at:p];
 }
 - (void)up:(id)f at:(CGPoint)p cancelled:(BOOL)c {
     if (f == lookFinger) { if (!c) [self look:p]; lookFinger = nil; PdLookEnd(c ? 0 : 0.08); return; }
@@ -382,7 +371,7 @@ static void PdTitle(UIButton *b, NSString *t) {     // nut kieu he thong doi chu
 }
 - (void)syncPanel {
     title.text = chosen < 0 ? @"Kéo nút để dời, chạm một nút để chỉnh riêng nút đó. Bảng này cũng kéo được."
-               : chosen == PC_GUIDE ? @"Đang chọn nút chỉnh này" : [NSString stringWithFormat:@"Đang chọn: %@", @[@"LT", @"LB", @"cần trái", @"D-pad", @"RT", @"RB", @"Y", @"X", @"B", @"A", @"R3", @"View", @"Menu"][chosen]];
+               : chosen == PC_GUIDE ? @"Đang chọn nút chỉnh này" : [NSString stringWithFormat:@"Đang chọn: %@", @[@"LT", @"LB", @"cần trái", @"RT", @"RB", @"Y", @"X", @"B", @"A", @"R3", @"View", @"Menu", @"", @"phím lên", @"phím xuống", @"phím trái", @"phím phải"][chosen]];
     sSize.value = chosen < 0 ? gPdPos[PC_LS].s : gPdPos[chosen].s;
     sAlpha.value = gPdAlpha; sLook.value = gPdLook;
     BOOL can = chosen >= 0 && chosen != PC_GUIDE;

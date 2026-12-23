@@ -78,7 +78,7 @@ jobs:
   tay_cam:                                  # chay lop tay cam tren iPhone gia lap, bam thu va chup hinh; may Intel cung chay duoc
     if: ${{ inputs.viec != 'build' }}
     runs-on: ${{ inputs.may || 'macos-15' }}
-    timeout-minutes: 15
+    timeout-minutes: 25                       # may gia lap co luc khoi dong mat hon 8 phut
     steps:
       - uses: actions/checkout@v4
       - name: Dung ung dung thu

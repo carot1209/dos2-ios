@@ -29,6 +29,8 @@ static void LogLine(NSString *fmt, ...) NS_FORMAT_FUNCTION(1, 2);
 #define kVA_ModesEnd    0x1008f06ecULL
 #define kVA_Settings    0x101ec59b0ULL   // con tro toi struct cau hinh do hoa
 #define kVA_InputCfg    0x101ec58a8ULL   // con tro toi cau hinh; +0x50 int = vung chet can, thang 32767 (0x100b88f3c)
+#define kVA_CamVt       0x101e4de60ULL   // vtable camera luc choi (__DATA,__const, ghi duoc); o +0x30 = cap nhat moi khung
+#define kVA_CamUpdate   0x10174164cULL   // ham do; cam +0x420 float = toc do xoay toi da (do/giay, goc 90), chi doc o 0x10174227c
 #define kVA_InputMode   0x101ecf458ULL   // int: che do nhap dang dung (0 chuot/phim, 1 tay cam, 2 cam ung); byte +4: con cho tu doi che do (0x100c002e4)
 #define kCapPlay        0x6c             // uint16: muc khoa FPS khi choi
 

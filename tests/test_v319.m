@@ -91,7 +91,7 @@ int main(void) {
     }
 #define X(a) (gPdPos[a].x)
 #define Y(a) (gPdPos[a].y)
-    CHECK(X(PC_LS) < X(PC_DP) && Y(PC_LS) < Y(PC_DP) && Y(PC_R3) > Y(PC_A) && Y(PC_LT) < Y(PC_LB) && Y(PC_RT) < Y(PC_RB), "thu tu can, D-pad, co bop nhu tay Xbox");
+    CHECK(Y(PC_LS) < Y(PC_UP) && X(PC_LEFT) < X(PC_UP) && X(PC_DOWN) < X(PC_RIGHT) && Y(PC_R3) > Y(PC_A) && Y(PC_LT) < Y(PC_LB) && Y(PC_RT) < Y(PC_RB), "thu tu can, D-pad, co bop nhu tay Xbox");
     CHECK(Y(PC_Y) < Y(PC_X) && X(PC_X) < X(PC_Y) && X(PC_B) > X(PC_Y) && Y(PC_A) > Y(PC_X) && X(PC_VIEW) < X(PC_GUIDE) && X(PC_MENU) > X(PC_GUIDE), "Y tren, X trai, B phai, A duoi; View trai, Menu phai");
     CHECK(PdHit(W * 0.42f, H * 0.6f, W, H, NO) == -1, "giua man hinh khong co nut");
     gPdPos[PC_A].hidden = YES;
@@ -111,27 +111,30 @@ int main(void) {
     PdStickValue(100, 0, 60, &x, &y); CHECK(Eq(x, 1) && Eq(y, 0), "gat het sang phai");
     PdStickValue(0, -20, 60, &x, &y); CHECK(Eq(x, 0) && y > 0.4f && y < 0.5f, "gat nhe len tren la duong");
     PdStickValue(80, 80, 60, &x, &y); CHECK(Eq(hypotf(x, y), 1), "gat cheo khong vuot 1");
-    const int want[8] = {8, 8 | 2, 2, 4 | 2, 4, 4 | 1, 1, 8 | 1};
-    int okd = 0; for (int i = 0; i < 8; i++) okd += PdDpadBits(cosf(i * M_PI / 4) * 40, sinf(i * M_PI / 4) * 40, 56) == want[i];
-    CHECK(okd == 8 && PdDpadBits(3, 3, 56) == 0, "D-pad du 8 huong, giua khong bam");
 
-    // ---------- vuot man hinh: lam lai phep tinh cua game (0x100b89164) roi cong tong goc xoay ----------
-    gPdDead = 0.265f;
-    double sum[4]; const double fps[4] = {60, 30, 20, 13};
-    for (int k = 0; k < 4; k++) {
-        sum[k] = 0; PdLookEnd(0); double dt = 1 / fps[k], sent = 0; int still = 0;
-        for (double t = 0; t < 1.5; t += dt) {
-            if (sent < 200) { double s = fmin(200 * dt, 200 - sent); PdLookAdd(0, s); sent += s; }                 // vuot 200 diem trong 1 giay
-            float o = PdLookStep(0, dt), m = fabsf(o), v = m <= gPdDead ? 0 : copysignf((m - gPdDead) / (1 - gPdDead), o);
-            sum[k] += v * dt * PdFull(0); if (t > 1.3 && o == 0) still++;
+    // ---------- vuot man hinh: lam lai phep tinh cua game (0x100b89164 -> camera 0x1017454f8) roi cong tong goc xoay ----------
+    gPdDead = 0.244f;
+#define CAM(o, floor) ({ float m = fabsf(o), u = m <= gPdDead ? 0 : (m - gPdDead) / (1 - gPdDead); u <= (floor) ? 0 : copysign((u - 0.65) / 0.35, o); })
+    CHECK(PdCamSpeed(90, YES) == 270 && gPdBoost == 3 && PdCamSpeed(270, NO) == 90 && gPdBoost == 1 && PdCamSpeed(55, YES) == 55 && gPdBoost == 1, "toc do camera: tay ao 270, cam ung 90, so la thi de nguyen");
+    gPdReal = YES; CHECK(PdCamSpeed(270, YES) == 90 && gPdBoost == 1, "tay cam that: tra lai 90 do/giay cua game"); gPdReal = NO; PdCamSpeed(90, YES);
+    const double fps[4] = {60, 30, 20, 13}, spd[5] = {15, 60, 200, 600, 1200};
+    for (int ax = 0; ax < 2; ax++) for (int q = 0; q < (ax ? 3 : 5); q++) for (int k = 0; k < 4; k++) {                     // giu ngon tay keo deu 2 giay
+        double dt = 1 / fps[k], sum = 0, late = 0; int moved = 0, n = 0; PdLookEnd(0);
+        for (double t = 0; t < 2.4; t += dt) {
+            if (t < 2) PdLookAdd(ax, spd[q] * dt);
+            double v = CAM(PdLookStep(ax, dt), ax ? 0.80 : 0.65) * dt * PdFull(ax);
+            sum += v; if (t > 1 && t < 2) { late += v; n++; moved += v > 0; }
         }
-        CHECK(fabs(sum[k] - 200) < 5 && still > 0, "vuot 200 diem o %.0f FPS -> camera xoay %.1f, roi dung han", fps[k], sum[k]);
+        double want = spd[q] * 2;
+        CHECK(fabs(sum - want) < want * 0.06 + 6 && late > spd[q] * 0.8 - 6 && (ax || moved == n), "%s %.0f diem/giay o %.0f FPS: di %.0f/%.0f, giay thu hai van di %.0f", ax ? "phong" : "xoay", spd[q], fps[k], sum, want, late);
     }
-    PdLookAdd(0, -1); float sl = PdLookStep(0, 0.033); CHECK(sl < -gPdDead && sl > -0.35f, "nhich 1 diem van qua duoc vung chet, dung chieu, khong giat"); PdLookEnd(0);
+    PdLookEnd(0); PdLookAdd(0, -1); CHECK(CAM(PdLookStep(0, 0.033), 0.65) < 0, "nhich 1 diem camera cung nhuc nhich, dung chieu"); PdLookEnd(0);
     PdLookAdd(0, 5000); int n = 0; PdLookEnd(0.08); while (PdLookStep(0, 0.033) != 0 && n < 100) n++;
-    CHECK(n <= 10, "vuot that manh roi nha: camera dung sau %d khung", n);
+    CHECK(n <= 12, "vuot that manh roi nha: camera dung sau %d khung", n);
+    CHECK(PdLookTurn(1, 30, 5) == 0 && PdLookTurn(1, 5, 30) == 1 && PdLookTurn(0, 15, 25) == 0 && PdLookTurn(0, 3, 25) == 1, "dang phong ma keo ngang thi sang xoay; dang xoay hoi lech khong thanh phong");
+    PdCamSpeed(90, NO);
     CHECK(PdLookAxis(3, 2) == -1 && PdLookAxis(20, 12) == 0 && PdLookAxis(5, -20) == 1, "vuot ngang la xoay, doc la phong, cham nhe khong tinh");
-    PdLookAdd(1, 30); usleep(20000); CHECK(Val(G(G(g, "rightThumbstick"), "yAxis")) > 0.27f && Val(G(G(g, "rightThumbstick"), "xAxis")) == 0, "vuot len: game thay can phai day len");
+    PdLookAdd(1, 30); usleep(20000); CHECK(Val(G(G(g, "rightThumbstick"), "yAxis")) > 0.8f && Val(G(G(g, "rightThumbstick"), "xAxis")) == 0, "vuot len: game thay can phai day len");
     PdReleaseAll(); CHECK(Val(G(G(g, "rightThumbstick"), "yAxis")) == 0, "nha het thi camera dung");
     gPdReal = YES; PdAxisSet(PX_RX, -0.7f); CHECK(Eq(Val(G(G(g, "rightThumbstick"), "xAxis")), -0.7f) && Eq(Val(G(G(g, "rightThumbstick"), "xAxis")), -0.7f), "tay cam that: can phai di thang, giu nguyen"); gPdReal = NO; PdReleaseAll();
     gPdLook = 2; CHECK(PdFull(0) == 240, "toc xoay gap doi thi vuot nua quang duong"); gPdLook = 1;

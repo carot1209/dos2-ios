@@ -33,13 +33,19 @@ static BOOL PdSet(int i, BOOL down) {             // tra ve YES neu vua chuyen t
 // Game chi hieu "gat bao nhieu = xoay nhanh bao nhieu" (ngang: xoay camera, doc: phong to/thu nho). Vuot thi tinh bang quang duong.
 // Nen: ngon tay di bao nhieu thi cong vao mot khoan no; moi lan game doc can, tra bot mot phan bang do gat. Tong goc xoay ty le voi quang vuot,
 // khong phu thuoc FPS, va ngon tay dung thi camera dung (tre khoang 50 ms).
-// Game tru vung chet roi gian deu phan con lai (0x100b89164), nen phai cong vung chet vao truoc.
+// Duong di trong game: tru vung chet roi gian deu 0..1 (0x100b89164) -> camera (0x1017454f8) CHI xoay khi con hon 0,65, toc do = (u - 0,65) / 0,35 x 90 do/giay;
+// phong thi con doi co "dang nhan" nen phai hon 0,80. Duoi moc do game dung im, nen phai cong ca hai moc vao (v3.19 thieu: vuot cham la camera dung).
 #define kPdTau 0.05                              // giay: tra no nhanh hay em
 static os_unfair_lock gPdLookLock = OS_UNFAIR_LOCK_INIT;
 static double gPdOwe[2];                         // diem man hinh con no: ngang, doc (len la duong)
 static float gPdDead = 0.265f;                   // vung chet cua game (0..1), doc tu cau hinh cua game khi dang chay
 static float gPdLook = 1;                        // toc do vuot nguoi dung chinh
-static double PdFull(int ax) { return (ax ? 320.0 : 480.0) / gPdLook; }           // diem/giay ung voi gat het co [uoc luong, chinh bang thanh truot]
+#define kPdCamMin 0.65f
+#define kPdZoomLow 0.45                          // phong: phan toc do nho nhat game chiu nhan, (0,80 - 0,65) / 0,35 = 0,43
+#define kPdTurn 90.0f                            // do/giay toi da cua game (camera +0x420)
+#define kPdTurnFast 270.0f                       // khi vuot: nang tran de camera kip ngon tay
+static float gPdBoost = 1;                       // tran dang dung / tran goc
+static double PdFull(int ax) { float b; __atomic_load(&gPdBoost, &b, __ATOMIC_RELAXED); return (ax ? 320.0 : 480.0 * b) / gPdLook; }           // diem/giay ung voi gat het co [uoc luong, chinh bang thanh truot]
 static void PdLookAdd(int ax, double pt) {
     double cap = PdFull(ax) * 0.25;              // game khong xoay nhanh hon gat het co: khong de don qua 0,25 giay
     os_unfair_lock_lock(&gPdLookLock);
@@ -59,12 +65,13 @@ static float PdLookStep(int ax, double dt) {      // mot lan game doc -> do gat 
     if (fabs(o) < 0.25) gPdOwe[ax] = 0;
     else {
         v = fmin(fmax(o / (full * fmax(kPdTau, dt)), -1), 1);
+        if (ax && fabs(v) < kPdZoomLow) v = fabs(o) < kPdZoomLow * full * dt ? 0 : copysign(kPdZoomLow, o);   // chua du mot nac thi de danh, dung dan no
         gPdOwe[ax] = o - v * full * dt;
     }
     os_unfair_lock_unlock(&gPdLookLock);
     if (v == 0) return 0;
-    float d = gPdDead + 0.001f;
-    return (float)copysign(d + fabs(v) * (1 - d), v);
+    float d = gPdDead, u = kPdCamMin + 0.0005f + (float)fabs(v) * (1 - kPdCamMin - 0.0005f);
+    return (float)copysign(d + u * (1 - d), v);
 }
 static BOOL gPdReal = NO;                         // dang dung tay cam that: can phai lay thang tu tay cam, khong qua phep vuot
 static float PdLookRead(int ax) {                 // game goi moi khung, chi mot luong
@@ -76,9 +83,20 @@ static float PdLookRead(int ax) {                 // game goi moi khung, chi mot
     PdAxisSet(ax ? PX_RY : PX_RX, v);
     return v;
 }
-static int PdLookAxis(float dx, float dy) {        // -1 chua ro, 0 xoay, 1 phong. Moi cu vuot chi mot viec, de xoay khong lam phong theo
+static int PdLookAxis(float dx, float dy) {        // -1 chua ro, 0 xoay, 1 phong. Moi luc chi mot viec, de xoay khong lam phong theo
     if (hypotf(dx, dy) < 6) return -1;
     return fabsf(dy) > 1.5f * fabsf(dx) ? 1 : 0;
+}
+static int PdLookTurn(int ax, float dx, float dy) { // xet lai sau moi 24 diem: dang phong ma keo ngang thi chuyen sang xoay; tu xoay sang phong phai that doc
+    return ax ? PdLookAxis(dx, dy) != 0 : fabsf(dy) > 3 * fabsf(dx);
+}
+// Camera cua game goi moi khung: tra ve toc do xoay nen dung. Gap so la thi de nguyen va khong nhan tran.
+static float PdCamSpeed(float now, BOOL padMode) {
+    float want = !padMode || __atomic_load_n(&gPdReal, __ATOMIC_RELAXED) ? kPdTurn : kPdTurnFast, b;
+    if (now != kPdTurn && now != kPdTurnFast) want = now;
+    b = want == kPdTurnFast ? kPdTurnFast / kPdTurn : 1;
+    __atomic_store(&gPdBoost, &b, __ATOMIC_RELAXED);
+    return want;
 }
 
 // ---------- cac doi tuong gia ----------
@@ -209,14 +227,15 @@ static void PdPressView(BOOL down) { D2PadButton *v = gPdCtl->pad->view; if (v->
 static void PdPressMenu(void) { if (gPdCtl->paused) gPdCtl->paused(gPdCtl); }
 
 // ---------- bo cuc: thu tu va vi tri tuong doi nhu tay cam Xbox ----------
-enum { PC_LT, PC_LB, PC_LS, PC_DP, PC_RT, PC_RB, PC_Y, PC_X, PC_B, PC_A, PC_R3, PC_VIEW, PC_MENU, PC_GUIDE, PC_N };
-enum { PK_PILL, PK_STICK, PK_DPAD, PK_ROUND, PK_SMALL };
+enum { PC_LT, PC_LB, PC_LS, PC_RT, PC_RB, PC_Y, PC_X, PC_B, PC_A, PC_R3, PC_VIEW, PC_MENU, PC_GUIDE, PC_UP, PC_DOWN, PC_LEFT, PC_RIGHT, PC_N };
+enum { PK_PILL, PK_STICK, PK_ARROW, PK_ROUND, PK_SMALL };
 typedef struct { const char *key; int kind; int btn; float w, h; } PdInfo;       // w, h tinh bang point khi co = 1
 static const PdInfo kPd[PC_N] = {
-    {"lt", PK_PILL, PB_LT, 84, 46}, {"lb", PK_PILL, PB_LB, 100, 34}, {"ls", PK_STICK, -1, 124, 124}, {"dp", PK_DPAD, -1, 112, 112},
+    {"lt", PK_PILL, PB_LT, 84, 46}, {"lb", PK_PILL, PB_LB, 100, 34}, {"ls", PK_STICK, -1, 124, 124},
     {"rt", PK_PILL, PB_RT, 84, 46}, {"rb", PK_PILL, PB_RB, 100, 34},
     {"y", PK_ROUND, PB_Y, 52, 52}, {"x", PK_ROUND, PB_X, 52, 52}, {"b", PK_ROUND, PB_B, 52, 52}, {"a", PK_ROUND, PB_A, 52, 52},
     {"r3", PK_PILL, PB_R3, 48, 34}, {"view", PK_SMALL, -1, 34, 34}, {"menu", PK_SMALL, -1, 34, 34}, {"guide", PK_SMALL, -1, 40, 40},
+    {"up", PK_ARROW, PB_UP, 40, 40}, {"down", PK_ARROW, PB_DOWN, 40, 40}, {"left", PK_ARROW, PB_LEFT, 40, 40}, {"right", PK_ARROW, PB_RIGHT, 40, 40},   // D-pad tach roi: moi huong mot nut
 };
 typedef struct { float x, y, s; BOOL hidden; } PdPos;                              // x, y: phan cua man hinh (0..1); s: co
 static PdPos gPdPos[PC_N];
@@ -225,9 +244,10 @@ static void PdDefaults(float W, float H, float L, float R) {                    
     if (k > 1.6f) k = 1.6f;
     const float l = L + 86 * k, r = W - R - 86 * k, d = 44 * k;
     const float at[PC_N][2] = {
-        {l - 8 * k, 36 * k}, {l - 8 * k, 88 * k}, {l, 196 * k}, {l + 110 * k, 322 * k},
+        {l - 8 * k, 36 * k}, {l - 8 * k, 88 * k}, {l, 196 * k},
         {r + 8 * k, 36 * k}, {r + 8 * k, 88 * k}, {r, 196 * k - d}, {r - d, 196 * k}, {r + d, 196 * k}, {r, 196 * k + d},
         {r, 302 * k}, {W / 2 - 58 * k, 46 * k}, {W / 2 + 58 * k, 46 * k}, {W / 2, 26 * k},
+        {l - 24 * k, 372 * k}, {l + 24 * k, 372 * k}, {l - 72 * k, 372 * k}, {l + 72 * k, 372 * k},      // mot hang sat mep duoi, ngay duoi can trai
     };
     for (int i = 0; i < PC_N; i++) gPdPos[i] = (PdPos){at[i][0] / W, at[i][1] / H, k, NO};
 }
@@ -271,13 +291,6 @@ static void PdStickValue(float dx, float dy, float radius, float *x, float *y) {
     float r = radius * 0.72f, vx = dx / r, vy = -dy / r, n = hypotf(vx, vy);
     if (n > 1) { vx /= n; vy /= n; }
     *x = vx; *y = vy;
-}
-// D-pad 8 huong. Tra ve bit: 1 len, 2 xuong, 4 trai, 8 phai
-static int PdDpadBits(float dx, float dy, float radius) {
-    float n = hypotf(dx, dy);
-    if (n < radius * 0.18f) return 0;
-    const float c = 0.3827f * n;                                                  // sin(22.5 do)
-    return (dy < -c ? 1 : 0) | (dy > c ? 2 : 0) | (dx < -c ? 4 : 0) | (dx > c ? 8 : 0);
 }
 static void PdReleaseAll(void) {
     for (int i = 0; i < PB_N; i++) { PdSet(i, NO); __atomic_store_n(&gPdLatch[i], 0, __ATOMIC_RELAXED); }
