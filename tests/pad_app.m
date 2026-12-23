@@ -118,7 +118,10 @@ static UIView *Hit(CGPoint p) { return [UIApplication.sharedApplication.delegate
     [gPdView down:f5 at:o]; [gPdView down:f6 at:CGPointMake(o.x - 60, o.y)]; [gPdView move:f5 at:CGPointMake(o.x + 10, o.y)]; [gPdView move:f5 at:CGPointMake(o.x + 50, o.y + 5)]; [gPdView move:f6 at:o];
     CHECK(gPdOwe[0] == 40 && gPdOwe[1] == 0 && PdAxisRead(PX_LY) > 0.9, @"vua di vua vuot xoay camera; ngon thu ba khong chen vao");
     Wait(0.05); D2PadStick *rs = PdController()->pad->rs; CHECK([(D2PadAxis *)rs->x value] > gPdDead && [(D2PadAxis *)rs->y value] == 0, @"game thay can phai gat sang phai");
+    int quay = 0; for (int i = 0; i < 40; i++) { Wait(0.033); quay += [(D2PadAxis *)rs->x value] > gPdDead; }
+    CHECK(quay == 40, ([NSString stringWithFormat:@"giu yen ngon tay 1,3 giay: camera van quay (%d/40 lan doc)", quay]));
     [gPdView up:f5 at:CGPointMake(o.x + 50, o.y) cancelled:NO]; CHECK(!gPdView->lookFinger && gPdOwe[0] <= PdFull(0) * 0.08 + 0.01, @"nha tay thi thoi xoay"); [gPdView up:f1 at:s cancelled:NO]; [gPdView up:f6 at:o cancelled:NO];
+    for (int i = 0; i < 12; i++) { Wait(0.033); [(D2PadAxis *)rs->x value]; } CHECK([(D2PadAxis *)rs->x value] == 0, @"tha tay: camera dung han");
     [gPdView down:f1 at:At(PC_B)]; [[NSNotificationCenter defaultCenter] postNotificationName:UIApplicationWillResignActiveNotification object:nil];
     CHECK(!gPdDown[PB_B], @"roi game thi nha het nut");
     Tap(PC_GUIDE); CHECK(!gPdView->editing && !gPdView.hidden, @"cham nhanh nut tron: khong mo bang chinh, khong an tay cam");

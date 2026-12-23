@@ -723,7 +723,7 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
             orig_itemattr = Swz([NSFileManager class], @selector(attributesOfItemAtPath:error:), (IMP)h_itemattr);
             orig_enum = Swz([NSFileManager class], @selector(enumeratorAtURL:includingPropertiesForKeys:options:errorHandler:), (IMP)h_enum);
         }
-        LogLine(@"Loaded v3.20. odr_bypass=%d fake_free=%d log_tung_file=%d auto_empty=%d fps=%d ha_khi_nong=%d nhip_server=%d gc_skip=%d mem_trace=%d heap_grow=%d swap=%d cpu_prof=%d gpu_queue=%d cpu_workers=%d pad_on=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty, gFpsWant, gThermalCap, gServerWant, [ud boolForKey:@"gc_skip"], [ud boolForKey:@"mem_trace"], [ud boolForKey:@"gfx_heap_grow"], gSwapOn, gPfFd >= 0, gQueueOn ? gQueueSlots : 32, qosOn, [ud boolForKey:@"pad_on"]);
+        LogLine(@"Loaded v3.21. odr_bypass=%d fake_free=%d log_tung_file=%d auto_empty=%d fps=%d ha_khi_nong=%d nhip_server=%d gc_skip=%d mem_trace=%d heap_grow=%d swap=%d cpu_prof=%d gpu_queue=%d cpu_workers=%d pad_on=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty, gFpsWant, gThermalCap, gServerWant, [ud boolForKey:@"gc_skip"], [ud boolForKey:@"mem_trace"], [ud boolForKey:@"gfx_heap_grow"], gSwapOn, gPfFd >= 0, gQueueOn ? gQueueSlots : 32, qosOn, [ud boolForKey:@"pad_on"]);
         LogLine(@"ODR dir   = %@", gOdrDir);
         LogLine(@"bundle Data = %s", gBD);
         LogLine(@"docs   Data = %s", gDD);

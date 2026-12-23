@@ -52,8 +52,21 @@ static void PdLookAdd(int ax, double pt) {
     gPdOwe[ax] = fmin(fmax(gPdOwe[ax] + pt, -cap), cap);
     os_unfair_lock_unlock(&gPdLookLock);
 }
-static void PdLookEnd(double keep) {              // nha tay: chi cho troi not toi da `keep` giay
+// Giu ngon tay lech khoi cho dat ban dau thi camera tu quay tiep (v3.21, nguoi dung muon vay): lech 14 diem bat dau, 70 diem la nhanh nhat.
+// Cong them vao phan quay theo quang keo, nen vua keo la nhuc nhich ngay, giu yen thi van quay.
+#define kPdHoldFrom 14.0f
+#define kPdHoldFull 70.0f
+#define kPdHoldTurn 480.0                        // diem/giay luc nhanh nhat = 90 do/giay khi "Toc xoay" = 1, bang gat het co cua game
+static double gPdHold = 0;                       // dang tu quay, diem/giay
+static float PdHoldRate(float *org, float x) {   // org: moc cua ngon tay; keo qua xa thi moc chay theo, de quay dau la doi chieu duoc ngay
+    float d = x - *org, a = fabsf(d);
+    if (a > kPdHoldFull) { *org = x - copysignf(kPdHoldFull, d); a = kPdHoldFull; }
+    return a <= kPdHoldFrom ? 0 : copysignf((a - kPdHoldFrom) / (kPdHoldFull - kPdHoldFrom) * (float)kPdHoldTurn, d);
+}
+static void PdLookHold(double rate) { os_unfair_lock_lock(&gPdLookLock); gPdHold = rate; os_unfair_lock_unlock(&gPdLookLock); }
+static void PdLookEnd(double keep) {              // nha tay: thoi tu quay, chi cho troi not toi da `keep` giay
     os_unfair_lock_lock(&gPdLookLock);
+    gPdHold = 0;
     for (int a = 0; a < 2; a++) { double c = PdFull(a) * keep; gPdOwe[a] = fmin(fmax(gPdOwe[a], -c), c); }
     os_unfair_lock_unlock(&gPdLookLock);
 }
@@ -62,6 +75,7 @@ static float PdLookStep(int ax, double dt) {      // mot lan game doc -> do gat 
     dt = fmin(fmax(dt, 0), 0.1);
     os_unfair_lock_lock(&gPdLookLock);
     double o = gPdOwe[ax];
+    if (!ax && gPdHold) o = gPdOwe[0] = fmin(fmax(o + gPdHold * dt, -full * 0.25), full * 0.25);
     if (fabs(o) < 0.25) gPdOwe[ax] = 0;
     else {
         v = fmin(fmax(o / (full * fmax(kPdTau, dt)), -1), 1);

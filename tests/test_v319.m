@@ -132,7 +132,16 @@ int main(void) {
     PdLookAdd(0, 5000); int n = 0; PdLookEnd(0.08); while (PdLookStep(0, 0.033) != 0 && n < 100) n++;
     CHECK(n <= 12, "vuot that manh roi nha: camera dung sau %d khung", n);
     CHECK(PdLookTurn(1, 30, 5) == 0 && PdLookTurn(1, 5, 30) == 1 && PdLookTurn(0, 15, 25) == 0 && PdLookTurn(0, 3, 25) == 1, "dang phong ma keo ngang thi sang xoay; dang xoay hoi lech khong thanh phong");
-    PdCamSpeed(90, NO);
+    // giu ngon tay lech roi de yen: phai quay mai, tha ra thi dung, keo nguoc lai thi doi chieu
+    float org = 100; CHECK(PdHoldRate(&org, 110) == 0 && PdHoldRate(&org, 142) == 240 && PdHoldRate(&org, 58) == -240 && org == 100, "lech 10 diem chua tu quay, 42 diem quay nua toc, hai chieu deu nhau");
+    CHECK(PdHoldRate(&org, 400) == 480 && org == 330 && PdHoldRate(&org, 330) == 0 && PdHoldRate(&org, 288) == -240, "keo qua xa thi moc chay theo, quay dau 70 diem la dung, qua nua la doi chieu");
+    for (int k = 0; k < 4; k++) for (int q = 0; q < 2; q++) {
+        double dt = 1 / fps[k], rate = q ? 480 : -120, sum = 0; int dung = 0; PdLookEnd(0); PdLookHold(rate);
+        for (double t = 0; t < 3; t += dt) { double v = CAM(PdLookStep(0, dt), 0.65) * dt * PdFull(0); if (t > 1) sum += v; if (t > 0.3 && v * rate <= 0) dung++; }
+        PdLookEnd(0.08); int m = 0; while (PdLookStep(0, dt) != 0 && m < 100) m++;
+        CHECK(fabs(sum - rate * 2) < fabs(rate) * 0.2 && !dung && m * dt < 0.55, "giu yen o %.0f FPS: quay deu %.0f diem/giay (dat %.0f), tha tay dung sau %.2f giay", fps[k], sum / 2, rate, m * dt);
+    }
+    PdLookEnd(0); PdCamSpeed(90, NO);
     CHECK(PdLookAxis(3, 2) == -1 && PdLookAxis(20, 12) == 0 && PdLookAxis(5, -20) == 1, "vuot ngang la xoay, doc la phong, cham nhe khong tinh");
     PdLookAdd(1, 30); usleep(20000); CHECK(Val(G(G(g, "rightThumbstick"), "yAxis")) > 0.8f && Val(G(G(g, "rightThumbstick"), "xAxis")) == 0, "vuot len: game thay can phai day len");
     PdReleaseAll(); CHECK(Val(G(G(g, "rightThumbstick"), "yAxis")) == 0, "nha het thi camera dung");

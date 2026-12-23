@@ -148,7 +148,7 @@ static void PdShape(UIBezierPath *p, BOOL on, UIColor *line) {
     int chosen;
     UIView *panel; CGPoint panelOff; UISlider *sSize, *sAlpha; UIButton *bHide, *bBuzz, *bReset; UILabel *title;
     CGPoint dragOff, lookFrom, lookLast;
-    id lookFinger; int lookAxis;                  // ngon tay dang vuot man hinh
+    id lookFinger; int lookAxis; float lookOrg;   // ngon tay dang vuot man hinh
     UISlider *sLook;
 }
 @property (nonatomic, strong) NSMapTable *fingers;                                // ngon tay -> so nut
@@ -273,7 +273,7 @@ static D2PadView *gPdView;
         return;
     }
     if (i < 0) {                                  // cho trong = vuot man hinh; ngon thu hai thi bo qua
-        if (!lookFinger) { lookFinger = f; lookFrom = lookLast = p; lookAxis = -1; PdLookEnd(0); }
+        if (!lookFinger) { lookFinger = f; lookFrom = lookLast = p; lookAxis = -1; lookOrg = p.x; PdLookEnd(0); }
         return;
     }
     [self.fingers setObject:@(i) forKey:f];
@@ -292,10 +292,12 @@ static D2PadView *gPdView;
     float dx = p.x - lookFrom.x, dy = p.y - lookFrom.y;
     if (hypotf(dx, dy) >= 24) {
         int a = PdLookTurn(lookAxis, dx, dy);
-        if (a != lookAxis) PdLookEnd(0);
+        if (a && !lookAxis && PdHoldRate(&lookOrg, p.x) != 0) a = 0;                // dang giu cho quay ma tay troi len xuong: van quay
+        if (a != lookAxis) { PdLookEnd(0); lookOrg = lookLast.x; }
         lookAxis = a; lookFrom = p;
     }
     PdLookAdd(lookAxis, lookAxis ? lookLast.y - p.y : p.x - lookLast.x);
+    PdLookHold(lookAxis ? 0 : PdHoldRate(&lookOrg, p.x));
     lookLast = p;
 }
 - (void)move:(id)f at:(CGPoint)p {
