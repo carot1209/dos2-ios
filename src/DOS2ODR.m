@@ -441,6 +441,7 @@ static int gTicks = 0;
 #import "DOS2Warm.h"
 #import "DOS2Pad.h"
 #import "DOS2Video.h"
+#import "DOS2Movie.h"
 // ---------- v3.8: dem FPS (dem so lan CAMetalLayer nextDrawable) + nhan tren man hinh ----------
 static volatile int gFrames = 0;
 static IMP orig_nextDrawable;
@@ -699,6 +700,7 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
         if ([ud boolForKey:@"pad_on"]) @try { PadInstall(); PadCamera(); } @catch (NSException *ex) { LogLine(@"TAYCAM loi: %@", ex.reason); }
         gToast = PdToast;
         @try { InstallVideo(); if ([ud boolForKey:@"pad_on"] && InstallDialogHide()) PdEyeInstall(DlgOnScreen, &gDlgOff); } @catch (NSException *ex) { LogLine(@"VIDEO loi: %@", ex.reason); }
+        @try { InstallMovie(); } @catch (NSException *ex) { LogLine(@"PHIM loi: %@", ex.reason); }
         @try { MoveRootPaks(docs); } @catch (NSException *ex) { LogLine(@"MoveRootPaks loi: %@", ex.reason); }
         if ([ud boolForKey:@"odr_preinstall"]) {
             @try { PreinstallTags(docs); }
@@ -729,7 +731,7 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
             orig_itemattr = Swz([NSFileManager class], @selector(attributesOfItemAtPath:error:), (IMP)h_itemattr);
             orig_enum = Swz([NSFileManager class], @selector(enumeratorAtURL:includingPropertiesForKeys:options:errorHandler:), (IMP)h_enum);
         }
-        LogLine(@"Loaded v3.22. odr_bypass=%d fake_free=%d log_tung_file=%d auto_empty=%d fps=%d ha_khi_nong=%d nhip_server=%d gc_skip=%d mem_trace=%d heap_grow=%d swap=%d cpu_prof=%d gpu_queue=%d cpu_workers=%d pad_on=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty, gFpsWant, gThermalCap, gServerWant, [ud boolForKey:@"gc_skip"], [ud boolForKey:@"mem_trace"], [ud boolForKey:@"gfx_heap_grow"], gSwapOn, gPfFd >= 0, gQueueOn ? gQueueSlots : 32, qosOn, [ud boolForKey:@"pad_on"]);
+        LogLine(@"Loaded v3.23. odr_bypass=%d fake_free=%d log_tung_file=%d auto_empty=%d fps=%d ha_khi_nong=%d nhip_server=%d gc_skip=%d mem_trace=%d heap_grow=%d swap=%d cpu_prof=%d gpu_queue=%d cpu_workers=%d pad_on=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty, gFpsWant, gThermalCap, gServerWant, [ud boolForKey:@"gc_skip"], [ud boolForKey:@"mem_trace"], [ud boolForKey:@"gfx_heap_grow"], gSwapOn, gPfFd >= 0, gQueueOn ? gQueueSlots : 32, qosOn, [ud boolForKey:@"pad_on"]);
         LogLine(@"ODR dir   = %@", gOdrDir);
         LogLine(@"bundle Data = %s", gBD);
         LogLine(@"docs   Data = %s", gDD);

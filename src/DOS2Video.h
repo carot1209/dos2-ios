@@ -5,6 +5,7 @@
 //  - Menu Options kieu tay cam (loai 0x57) khong ve nut Video, nhung bam nut so 1 thi game van mo trang do hoa (0x1016f4274 -> loai 0x5b, optionsSettings_c.swf).
 //    Nen chi can them mot nut mang so 1 luc game dung menu.
 //  - Trang do giu ban nhap cua struct cau hinh: cau hinh +N nam o doi tuong +0x208+N. Bam Accept goi o +0x170 (0x101919bb0): chep ban nhap vao cau hinh va ap dung.
+//  - Danh sach do phan giai: trang xin o lop man hinh (0x101dd1598, +0x40), lop nay chi chep ban da liet ke luc khoi dong (dung 1 muc). Muon co du cac muc % thi luc dung trang phai cho engine liet ke lai.
 //  - Do phan giai va texture: cho game doi ngay la dung lai toan bo bo dem / nap lai texture khi RAM con it, nen chi luu lai cho lan mo sau.
 //  - Moi khung giao dien deu ve qua ig::FlashPlayer o +0xe8 (0x1007ec910). Bo qua lan ve cua khung thoai thi khung van chay, van nhan nut, chi khong hien.
 #import "DOS2Engine.h"
@@ -17,6 +18,8 @@
 #define kVA_VidVt       0x101e5ae88ULL   // UIVideoMenu
 #define kVA_VidBuild    0x101906398ULL   // +0x78: dung cac dong
 #define kVA_VidCommit   0x101919bb0ULL   // +0x170: Accept
+#define kVA_MonVt       0x101dd1598ULL   // lop giu danh sach man hinh
+#define kVA_MonGet      0x1008efda4ULL   // +0x40: chep danh sach cho nguoi hoi; ham liet ke that la kVA_ModesBegin
 #define kVA_DlgVt       0x101e45a90ULL   // UIDialog_c
 #define kVA_DlgShow     0x1012d4d08ULL   // +0x50
 #define kVA_DlgHide     0x10160dec0ULL   // +0x58; +0x18c int = so lan dang mo
@@ -63,6 +66,8 @@ static void h_optBuild(uint8_t *o) {
 
 // ---------- trang Video ----------
 #define kDraft 0x208                     // cau hinh +N = doi tuong +0x208+N
+#define kOrig  0x168                     // ban sao cau hinh luc mo trang, cung cach tinh
+#define kMons  0x2c0                     // mang man hinh; moi man hinh (0x78 byte) mo dau bang mang do phan giai (0x14 byte: man hinh, rong, cao, tan so tu, mau)
 static void (*gVidBuild)(uint8_t *), (*gVidCommit)(uint8_t *);
 static uint8_t gVidWas[0x70];            // ban nhap luc vua mo trang: khac cho nao la nguoi dung vua doi cho do
 static BOOL gVidOpen = NO;
@@ -109,23 +114,40 @@ static void VidHold(uint8_t *n, const uint8_t *s) {
     memcpy(n + 0x34, s + 0x34, 4);       // texture
     memcpy(n + 0x69, s + 0x69, 5);       // khoa FPS: UpdateFpsCap lo
 }
+static void (*gMonGet)(void *, uint8_t *), (*gMonEnum)(uint8_t *);
+static uint8_t *gVidPage = NULL;         // trang dang dung do
+static BOOL gHzKept = NO;
+static uint64_t gHz;
+static unsigned ArrLen(const uint8_t *a) { return (unsigned)(*(const uint64_t *)(a + 0x10) >> 24) & 0xffffff; }     // mang cua engine: +8 con tro, +0x10 bit 24-47 = so phan tu
+static void h_monGet(void *d, uint8_t *out) {
+    uint8_t *o = gVidPage;
+    if (!o || out != o + kMons || ArrLen(out) || !gMonEnum) { gMonGet(d, out); return; }
+    gModeWant = YES; gMonEnum(out); gModeWant = NO;                                // engine liet ke thang vao mang cua trang, h_modes dua du cac muc %
+    uint8_t *mon = ArrLen(out) ? *(uint8_t **)(out + 8) : NULL;
+    if (!mon || !ArrLen(mon)) { gMonGet(d, out); return; }
+    // Trang tim muc dang chay bang ca tan so quet: cau hinh tren iOS de 0/0, danh sach ghi 120/1. Khong khop thi no tu chon dong cuoi (100%).
+    memcpy(&gHz, o + kOrig + 0x14, 8); gHzKept = YES;
+    memcpy(o + kOrig + 0x14, *(uint8_t **)(mon + 8) + 0xc, 8);
+}
 static void h_vidBuild(uint8_t *o) {
     uint8_t *s = EngineSettings();
     if (!s) { gVidBuild(o); return; }
     uint8_t keep[3]; memcpy(keep, s + 0x69, 3);
     uint16_t cap = (uint16_t)gFpsWant;
     s[0x69] = 1; memcpy(s + 0x6a, &cap, 2);                                        // cho dong Frame Cap hien dung muc khoa dang dung
-    gModeWant = YES;
+    gVidPage = o; gHzKept = NO;
     gVidBuild(o);
-    gModeWant = NO;
+    gVidPage = NULL;
+    if (gHzKept) memcpy(o + kOrig + 0x14, &gHz, 8);
     memcpy(s + 0x69, keep, 3);
-    uint8_t *mon = *(uint8_t **)(o + 0x2c8);
-    unsigned mons = (unsigned)(*(uint64_t *)(o + 0x2d0) >> 24) & 0xffffff, modes = mon && mons ? (unsigned)(*(uint64_t *)(mon + 0x10) >> 24) & 0xffffff : 0;
+    uint8_t *mon = *(uint8_t **)(o + kMons + 8);
+    unsigned mons = ArrLen(o + kMons), modes = mon && mons ? ArrLen(mon) : 0;
     if (mon && mons) { int *top = (int *)(mon + 0x64); if (top[0] <= 0) { top[0] = 1920; top[1] = 1440; } }   // iOS bo trong o nay, lam game canh bao moi lan chon do phan giai
+    int pick[2]; memcpy(pick, o + kDraft + 0xc, 8);
+    memcpy(o + kDraft + 0xc, s + 0xc, 8);                                          // neu trang danh dau nham thi bam Accept cung khong luu do phan giai nguoi dung chua chon
     memcpy(gVidWas, o + kDraft, sizeof gVidWas);
     gVidOpen = YES;
-    LogLine(@"VIDEO: mo trang, %u man hinh, %u do phan giai, dang chon %dx%d (dang chay %dx%d)", mons, modes,
-            *(int *)(o + kDraft + 0xc), *(int *)(o + kDraft + 0x10), *(int *)(s + 0xc), *(int *)(s + 0x10));
+    LogLine(@"VIDEO: mo trang, %u man hinh, %u do phan giai, dang chon %dx%d (dang chay %dx%d)", mons, modes, pick[0], pick[1], *(int *)(s + 0xc), *(int *)(s + 0x10));
 }
 static void h_vidCommit(uint8_t *o) {
     uint8_t *s = EngineSettings(), *n = o + kDraft;
@@ -177,7 +199,9 @@ static void InstallVideo(void) {
     BOOL b = SlotSwap(kVA_VidVt + 0x78, kVA_VidBuild, 0xd10443ff, h_vidBuild, (void **)&gVidBuild);
     BOOL c = SlotSwap(kVA_VidVt + 0x170, kVA_VidCommit, 0xd10443ff, h_vidCommit, (void **)&gVidCommit);
     BOOL d = a && b && c && SlotSwap(kVA_OptVt + 0x78, kVA_OptBuild, 0xd10783ff, h_optBuild, (void **)&gOptBuild);   // cuoi cung: thieu phan nao thi khong hien nut
-    LogLine(@"VIDEO: trang do hoa trong game=%d (%d%d%d)", d, a, b, c);
+    BOOL e = d && CodeAt(kVA_ModesBegin) == 0x6db923e9 && SlotSwap(kVA_MonVt + 0x40, kVA_MonGet, 0xa9ba6ffc, h_monGet, (void **)&gMonGet);
+    if (e) gMonEnum = (void (*)(uint8_t *))(kVA_ModesBegin + gSlide);
+    LogLine(@"VIDEO: trang do hoa trong game=%d (%d%d%d), danh sach do phan giai=%d", d, a, b, c, e);
 }
 static BOOL InstallDialogHide(void) {
     BOOL a = SlotSwap(kVA_FlashVt + 0xe8, kVA_FlashDraw, 0xd10183ff, h_flashDraw, (void **)&gFlashDraw);

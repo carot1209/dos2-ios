@@ -2,9 +2,9 @@
 """Va file chay DOS2 iOS 3.6.72, cap nhat menu Cai dat, dat dylib moi va dong IPA nho.
 
   python va_ipa.py                     va file chay + Root.plist (chua dong IPA)
-  python va_ipa.py --dylib X.dylib     them: chep dylib va dong DOS2_iPhone_v3.22.ipa
+  python va_ipa.py --dylib X.dylib     them: chep dylib va dong DOS2_iPhone_v3.23.ipa
 
-Chay lai nhieu lan khong sao. File goc duoc luu canh Payload voi duoi .truoc_v3.22.
+Chay lai nhieu lan khong sao. File goc duoc luu canh Payload voi duoi .truoc_v3.23.
 """
 import argparse, os, plistlib, shutil, struct, sys, zipfile
 
@@ -12,7 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BUILD = os.path.normpath(os.path.join(HERE, "..", "..", "builds", "dos2-3.6.72"))
 APPREL = "Payload/Divinity Original Sin 2.app"
 EXE = "Divinity Original Sin 2"
-VERSION = "v3.22"
+VERSION = "v3.23"
 NOP = 0xD503201F
 TEXT_VM = 0x100000000
 
@@ -73,29 +73,29 @@ def level(key, title, labels):
     return multi(key, title, ["Mac dinh"] + labels, list(range(len(labels) + 1)))
 
 
+# v3.23: an 15 muc da co trong trang Options > Video cua game, va 2 muc vo tac dung tren ban iPad (gfx_lensflare, gfx_cloth).
+# Khoa va gia tri luu trong NSUserDefaults khong doi; dylib van doc/ghi cac khoa nay tu trang Video trong game.
+HIDE = {
+    "gfx_scale", "gfx_fps",
+    "gfx_shadows", "gfx_pointshadows", "gfx_ssao", "gfx_dof", "gfx_bloom",
+    "gfx_godrays", "gfx_lensflare", "gfx_motionblur", "gfx_cloth",
+    "gfx_shadowq", "gfx_texture", "gfx_model", "gfx_lighting", "gfx_aa", "gfx_filter",
+}
+
 NEW = {
-    "gfx_fps": multi("gfx_fps", "Khoa FPS", ["Mac dinh (30)", "20", "30", "60 (rat nong may)"], [0, 20, 30, 60]),
     "gfx_thermal_cap": toggle("gfx_thermal_cap", "Tu dong ha xuong 20 FPS khi nong may", True),
     "gfx_server_fps": multi("gfx_server_fps", "Nhip AI va luat choi (giam CPU)", ["Mac dinh (30)", "25", "20", "15"], [0, 25, 20, 15]),
     "gfx_bench": toggle("gfx_bench", "Do chi phi hieu ung (dung yen 2 phut)", False),
-    "gfx_scale": multi("gfx_scale", "Do phan giai", ["Mac dinh", "100%", "75%", "67%", "60%", "50%", "40%", "33%"], [0, 100, 75, 67, 60, 50, 40, 33]),
-    "gfx_shadowq": level("gfx_shadowq", "Chat luong bong do", ["0 (dep nhat)", "1", "2 (nhe nhat)"]),
-    "gfx_texture": level("gfx_texture", "Chat luong texture", ["0 (net nhat)", "1", "2", "3 (nhe nhat)"]),
-    "gfx_lighting": level("gfx_lighting", "Chat luong anh sang", ["0 (dep nhat)", "1", "2 (nhe nhat)"]),
-    "gfx_model": level("gfx_model", "Chat luong model", ["0", "1", "2"]),
-    "gfx_filter": level("gfx_filter", "Loc texture", ["0", "1", "2", "3", "4", "5", "6"]),
     # Dylib van mac dinh BAT muc nay; menu cu hien TAT nen sai
     "odr_auto_empty": toggle("odr_auto_empty", "Tao tag rong neu thieu", True),
 }
 
 
-# Chu hien trong Cai dat (v3.21: tieng Viet co dau). Khoa va gia tri giu nguyen nen cai dat cu cua nguoi dung khong mat.
+# Chu hien trong Cai dat (v3.21: tieng Viet co dau; v3.23: gon con 2 nhom). Khoa va gia tri giu nguyen nen cai dat cu cua nguoi dung khong mat.
 GROUPS = [
     ("Bản vá DOS2 cho iPhone", "Đo RAM chi tiết: ghi vào log xem phần nào của game chiếm RAM. Chỉ bật khi cần dò, có tác dụng sau khi mở lại game."),
-    ("Đồ họa và hiệu năng", "Phần lớn mục ở đây cần mở lại game. Riêng Đo độ nặng hiệu ứng: vào màn chơi rồi mới bật, quay lại game và đứng yên khoảng 2 phút. Game tự bật tắt từng hiệu ứng, ghi kết quả vào log rồi trả lại như cũ."),
-    ("Hiệu ứng (từng mục)", "Mặc định: theo game, hoặc theo Cấu hình iPhone 11 Pro Max nếu mục đó đang bật. Các mục Bật/Tắt đổi ngay khi quay lại game (trừ Vải); các mục đánh số cần mở lại game."),
+    ("Đồ họa và hiệu năng", "Độ phân giải, khóa FPS, texture và hiệu ứng chỉnh trong game (Options > Video). Phần lớn mục ở đây cần mở lại game. Riêng Đo độ nặng hiệu ứng: vào màn chơi rồi mới bật, quay lại game và đứng yên khoảng 2 phút."),
 ]
-MD, BT = "Mặc định", ["Mặc định", "Bật", "Tắt"]
 TEXT = {
     "odr_bypass": "Đọc dữ liệu từ Documents", "fake_free_space": "Báo còn nhiều dung lượng trống", "odr_log": "Ghi log (dos2odr.log)",
     "odr_log_files": "Log từng file (chỉ khi gỡ lỗi)", "mem_trace": "Đo RAM chi tiết", "cpu_prof": "Đo CPU khi tụt FPS",
@@ -103,19 +103,8 @@ TEXT = {
     "pad_on": "Tay cầm ảo kiểu Xbox", "gfx_preset": "Cấu hình iPhone 11 Pro Max", "gfx_thermal_cap": "Tự hạ xuống 20 FPS khi máy nóng",
     "gfx_heap_grow": "Không giữ sẵn RAM đồ họa", "mem_swap": "Dùng file tạm thay RAM", "cpu_workers": "Ưu tiên luồng phụ (bớt khựng)",
     "gfx_bench": "Đo độ nặng hiệu ứng", "gfx_show_fps": "Hiện FPS trên màn hình",
-    "gfx_scale": ("Độ phân giải", [MD, "100%", "75%", "67%", "60%", "50%", "40%", "33%"]),
-    "gfx_fps": ("Khóa FPS", ["Mặc định (30)", "20", "30", "60 (rất nóng máy)"]),
     "gpu_queue": ("Hàng đợi lệnh GPU", ["Mặc định (256)", "32 (như bản gốc)", "64", "128", "256", "512"]),
     "gfx_server_fps": ("Nhịp AI và luật chơi", ["Mặc định (30)", "25", "20", "15"]),
-    "gfx_shadows": ("Bóng đổ", BT), "gfx_pointshadows": ("Bóng đổ đèn điểm", BT), "gfx_ssao": ("SSAO (bóng mờ ở góc)", BT),
-    "gfx_dof": ("Độ sâu trường ảnh (DOF)", BT), "gfx_bloom": ("Bloom (ánh sáng lóe)", BT), "gfx_godrays": ("God rays (tia sáng)", BT),
-    "gfx_lensflare": ("Lens flare (lóe ống kính)", BT), "gfx_motionblur": ("Motion blur (nhòe chuyển động)", BT), "gfx_cloth": ("Vải mô phỏng bằng GPU", BT),
-    "gfx_shadowq": ("Chất lượng bóng đổ", [MD, "0 (đẹp nhất)", "1", "2 (nhẹ nhất)"]),
-    "gfx_texture": ("Chất lượng texture", [MD, "0 (nét nhất)", "1", "2", "3 (nhẹ nhất)"]),
-    "gfx_model": ("Chất lượng model", [MD, "0", "1", "2"]),
-    "gfx_lighting": ("Chất lượng ánh sáng", [MD, "0 (đẹp nhất)", "1", "2 (nhẹ nhất)"]),
-    "gfx_aa": ("Khử răng cưa (AA)", [MD, "0", "1", "2"]),
-    "gfx_filter": ("Lọc texture", [MD, "0", "1", "2", "3", "4", "5", "6"]),
 }
 
 
@@ -148,20 +137,28 @@ def patch_plist(path, backup):
     raw = open(path, "rb").read()
     fmt = plistlib.FMT_BINARY if raw.startswith(b"bplist") else plistlib.FMT_XML
     d = plistlib.loads(raw)
-    out = []
+    out, groups = [], 0
     for p in d["PreferenceSpecifiers"]:
         k = p.get("Key")
         if k == "clear_on_demand_resources_on_start" or p.get("Title") == "Debug":
             continue                    # bat nham la game xoa sach Documents/Data
-        if k in ("gfx_preset", "odr_log_files", "gfx_server_fps", "gfx_bench", "gc_skip", "mem_trace", "gfx_heap_grow", "mem_swap", "cpu_prof", "gpu_queue", "cpu_workers", "swap_warm", "pad_on"):
+        if p.get("Type") == "PSGroupSpecifier":
+            groups += 1
+            if groups > len(GROUPS):
+                continue                # nhom Hieu ung (tung muc) khong con muc nao sau khi an
+            out.append(p)
             continue
-        if k == "gfx_scale":
+        if k in HIDE or k in ("gfx_preset", "odr_log_files", "gfx_server_fps", "gfx_bench", "gc_skip", "mem_trace", "gfx_heap_grow", "mem_swap", "cpu_prof", "gpu_queue", "cpu_workers", "swap_warm", "pad_on", "odr_preinstall"):
+            continue
+        if k == "gfx_thermal_cap":
             out.append(toggle("pad_on", "Tay cam ao kieu Xbox (mo lai game)", True))
             out.append(toggle("gfx_preset", "Cau hinh iPhone 11 Pro Max", False))
         p = NEW.get(k, p)
         if p.get("Titles", [None])[0] == "Game tu chon":
             p = dict(p, Titles=["Mac dinh"] + p["Titles"][1:])
         out.append(p)
+        if k == "odr_auto_empty":
+            out.append(toggle("odr_preinstall", "Tu cai tag ODR khi khoi dong", True))
         if k == "gfx_thermal_cap":
             out.append(toggle("gfx_heap_grow", "Khong giu san RAM do hoa (tiet kiem RAM)", True))
             out.append(toggle("mem_swap", "Dung file tam thay RAM (cho map nang)", True))
@@ -180,9 +177,10 @@ def patch_plist(path, backup):
         sys.exit("LOI: doi chu lam doi gia tri")
     d["PreferenceSpecifiers"] = out
     keys = [p["Key"] for p in out if "Key" in p]
-    missing = [k for k in NEW if k not in keys] + [k for k in ("gfx_preset", "odr_log_files", "gc_skip", "mem_trace", "gfx_heap_grow", "mem_swap", "cpu_prof", "gpu_queue", "cpu_workers", "pad_on") if k not in keys]
-    if missing or len(keys) != len(set(keys)):
-        sys.exit("LOI: Root.plist khong nhu cho doi: " + str(missing))
+    missing = [k for k in NEW if k not in keys] + [k for k in ("gfx_preset", "odr_log_files", "gc_skip", "mem_trace", "gfx_heap_grow", "mem_swap", "cpu_prof", "gpu_queue", "cpu_workers", "pad_on", "odr_preinstall") if k not in keys]
+    leaked = [k for k in keys if k in HIDE]
+    if missing or leaked or len(keys) != len(set(keys)):
+        sys.exit("LOI: Root.plist khong nhu cho doi: thieu=%s con_sot=%s" % (missing, leaked))
     new = plistlib.dumps(d, fmt=fmt, sort_keys=False)
     if new == raw:
         print("Root.plist: da cap nhat tu truoc")
