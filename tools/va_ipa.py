@@ -89,6 +89,61 @@ NEW = {
 }
 
 
+# Chu hien trong Cai dat (v3.21: tieng Viet co dau). Khoa va gia tri giu nguyen nen cai dat cu cua nguoi dung khong mat.
+GROUPS = [
+    ("Bản vá DOS2 cho iPhone", "Đo RAM chi tiết: ghi vào log xem phần nào của game chiếm RAM. Chỉ bật khi cần dò, có tác dụng sau khi mở lại game."),
+    ("Đồ họa và hiệu năng", "Phần lớn mục ở đây cần mở lại game. Riêng Đo độ nặng hiệu ứng: vào màn chơi rồi mới bật, quay lại game và đứng yên khoảng 2 phút. Game tự bật tắt từng hiệu ứng, ghi kết quả vào log rồi trả lại như cũ."),
+    ("Hiệu ứng (từng mục)", "Mặc định: theo game, hoặc theo Cấu hình iPhone 11 Pro Max nếu mục đó đang bật. Các mục Bật/Tắt đổi ngay khi quay lại game (trừ Vải); các mục đánh số cần mở lại game."),
+]
+MD, BT = "Mặc định", ["Mặc định", "Bật", "Tắt"]
+TEXT = {
+    "odr_bypass": "Đọc dữ liệu từ Documents", "fake_free_space": "Báo còn nhiều dung lượng trống", "odr_log": "Ghi log (dos2odr.log)",
+    "odr_log_files": "Log từng file (chỉ khi gỡ lỗi)", "mem_trace": "Đo RAM chi tiết", "cpu_prof": "Đo CPU khi tụt FPS",
+    "gc_skip": "Bỏ qua Game Center khi mở game", "odr_auto_empty": "Tạo tag rỗng nếu thiếu", "odr_preinstall": "Tự cài tag ODR khi khởi động",
+    "pad_on": "Tay cầm ảo kiểu Xbox", "gfx_preset": "Cấu hình iPhone 11 Pro Max", "gfx_thermal_cap": "Tự hạ xuống 20 FPS khi máy nóng",
+    "gfx_heap_grow": "Không giữ sẵn RAM đồ họa", "mem_swap": "Dùng file tạm thay RAM", "cpu_workers": "Ưu tiên luồng phụ (bớt khựng)",
+    "gfx_bench": "Đo độ nặng hiệu ứng", "gfx_show_fps": "Hiện FPS trên màn hình",
+    "gfx_scale": ("Độ phân giải", [MD, "100%", "75%", "67%", "60%", "50%", "40%", "33%"]),
+    "gfx_fps": ("Khóa FPS", ["Mặc định (30)", "20", "30", "60 (rất nóng máy)"]),
+    "gpu_queue": ("Hàng đợi lệnh GPU", ["Mặc định (256)", "32 (như bản gốc)", "64", "128", "256", "512"]),
+    "gfx_server_fps": ("Nhịp AI và luật chơi", ["Mặc định (30)", "25", "20", "15"]),
+    "gfx_shadows": ("Bóng đổ", BT), "gfx_pointshadows": ("Bóng đổ đèn điểm", BT), "gfx_ssao": ("SSAO (bóng mờ ở góc)", BT),
+    "gfx_dof": ("Độ sâu trường ảnh (DOF)", BT), "gfx_bloom": ("Bloom (ánh sáng lóe)", BT), "gfx_godrays": ("God rays (tia sáng)", BT),
+    "gfx_lensflare": ("Lens flare (lóe ống kính)", BT), "gfx_motionblur": ("Motion blur (nhòe chuyển động)", BT), "gfx_cloth": ("Vải mô phỏng bằng GPU", BT),
+    "gfx_shadowq": ("Chất lượng bóng đổ", [MD, "0 (đẹp nhất)", "1", "2 (nhẹ nhất)"]),
+    "gfx_texture": ("Chất lượng texture", [MD, "0 (nét nhất)", "1", "2", "3 (nhẹ nhất)"]),
+    "gfx_model": ("Chất lượng model", [MD, "0", "1", "2"]),
+    "gfx_lighting": ("Chất lượng ánh sáng", [MD, "0 (đẹp nhất)", "1", "2 (nhẹ nhất)"]),
+    "gfx_aa": ("Khử răng cưa (AA)", [MD, "0", "1", "2"]),
+    "gfx_filter": ("Lọc texture", [MD, "0", "1", "2", "3", "4", "5", "6"]),
+}
+
+
+def vietnamese(specs):
+    out, g, left = [], 0, set(TEXT)
+    for p in specs:
+        p, k = dict(p), p.get("Key")
+        if p["Type"] == "PSGroupSpecifier":
+            if g == len(GROUPS):
+                sys.exit("LOI: thua nhom trong Root.plist")
+            p["Title"], p["FooterText"] = GROUPS[g]
+            g += 1
+        elif k in TEXT:
+            t = TEXT[k] if isinstance(TEXT[k], tuple) else (TEXT[k], None)
+            if (t[1] is None) != ("Titles" not in p) or (t[1] and len(t[1]) != len(p["Values"])):
+                sys.exit("LOI: so lua chon khong khop: " + k)
+            p["Title"] = t[0]
+            if t[1]:
+                p["Titles"] = list(t[1])
+            left.discard(k)
+        elif k != "enable_icloud":              # muc goc cua game, co san ban dich
+            sys.exit("LOI: muc chua co chu tieng Viet: %s" % k)
+        out.append(p)
+    if left or g != len(GROUPS):
+        sys.exit("LOI: thieu muc trong Root.plist: %s, %d nhom" % (sorted(left), g))
+    return out
+
+
 def patch_plist(path, backup):
     raw = open(path, "rb").read()
     fmt = plistlib.FMT_BINARY if raw.startswith(b"bplist") else plistlib.FMT_XML
@@ -119,6 +174,10 @@ def patch_plist(path, backup):
             out.append(toggle("mem_trace", "Do RAM chi tiet (tim cho ton RAM)", True))
             out.append(toggle("cpu_prof", "Do CPU khi tut FPS (tim cho cham)", True))
             out.append(toggle("gc_skip", "Bo qua Game Center luc mo game", True))
+    before = {p.get("Key"): (p.get("DefaultValue"), p.get("Values")) for p in out}
+    out = vietnamese(out)
+    if before != {p.get("Key"): (p.get("DefaultValue"), p.get("Values")) for p in out}:
+        sys.exit("LOI: doi chu lam doi gia tri")
     d["PreferenceSpecifiers"] = out
     keys = [p["Key"] for p in out if "Key" in p]
     missing = [k for k in NEW if k not in keys] + [k for k in ("gfx_preset", "odr_log_files", "gc_skip", "mem_trace", "gfx_heap_grow", "mem_swap", "cpu_prof", "gpu_queue", "cpu_workers", "pad_on") if k not in keys]
