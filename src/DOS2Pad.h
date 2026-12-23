@@ -152,7 +152,7 @@ static void PdShape(UIBezierPath *p, BOOL on, UIColor *line) {
     CGPoint downP[PC_N];
     BOOL shown, editing, clicked[PC_N], guideHeld;
     int chosen;
-    UIView *panel; UISlider *sSize, *sAlpha; UIButton *bHide, *bBuzz, *bReset; UILabel *title;
+    UIView *panel; CGPoint panelOff; UISlider *sSize, *sAlpha; UIButton *bHide, *bBuzz, *bReset; UILabel *title;
     CGPoint dragOff, lookFrom, lookLast;
     id lookFinger; int lookAxis;                  // ngon tay dang vuot man hinh
     UISlider *sLook;
@@ -204,7 +204,7 @@ static void PdLink(void);
         ctl[i].bounds = CGRectMake(0, 0, kPd[i].w * p.s, kPd[i].h * p.s);
         ctl[i].center = CGPointMake(p.x * z.width, p.y * z.height);
     }
-    panel.center = CGPointMake(z.width / 2, z.height * 0.56);
+    panel.center = CGPointMake(z.width / 2 + panelOff.x, z.height * 0.56 + panelOff.y);
     [self refresh];
 }
 - (void)refresh {
@@ -377,18 +377,29 @@ static void PdLink(void);
     bBuzz = [self button:@"" x:104 w:86 act:@selector(onBuzz)];
     bReset = [self button:@"" x:196 w:72 act:@selector(onReset)];
     [self button:@"Xong" x:274 w:54 act:@selector(onDone)].backgroundColor = [UIColor colorWithRed:0.15 green:0.55 blue:0.25 alpha:1];
+    [panel addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPanel:)]];
     [self addSubview:panel];
 }
+- (void)onPanel:(UIPanGestureRecognizer *)g {      // keo bang di cho khac khi no che mat nut
+    CGPoint d = [g translationInView:self]; CGSize z = self.bounds.size;
+    [g setTranslation:CGPointZero inView:self];
+    panelOff.x = fmin(fmax(panelOff.x + d.x, -z.width / 2 + 60), z.width / 2 - 60);
+    panelOff.y = fmin(fmax(panelOff.y + d.y, -z.height * 0.5), z.height * 0.4);
+    panel.center = CGPointMake(z.width / 2 + panelOff.x, z.height * 0.56 + panelOff.y);
+}
+static void PdTitle(UIButton *b, NSString *t) {     // nut kieu he thong doi chu co hieu ung mo dan, co luc de trong chu
+    [UIView performWithoutAnimation:^{ [b setTitle:t forState:UIControlStateNormal]; [b layoutIfNeeded]; }];
+}
 - (void)syncPanel {
-    title.text = chosen < 0 ? @"Kéo nút để dời. Chạm một nút để chỉnh riêng nút đó."
+    title.text = chosen < 0 ? @"Kéo nút để dời, chạm một nút để chỉnh riêng nút đó. Bảng này cũng kéo được."
                : chosen == PC_GUIDE ? @"Đang chọn nút ẩn/hiện" : [NSString stringWithFormat:@"Đang chọn: %@", @[@"LT", @"LB", @"cần trái", @"D-pad", @"RT", @"RB", @"Y", @"X", @"B", @"A", @"R3", @"View", @"Menu"][chosen]];
     sSize.value = chosen < 0 ? gPdPos[PC_LS].s : gPdPos[chosen].s;
     sAlpha.value = gPdAlpha; sLook.value = gPdLook;
     BOOL can = chosen >= 0 && chosen != PC_GUIDE;
     bHide.enabled = can; bHide.alpha = can ? 1 : 0.35;
-    [bHide setTitle:can && gPdPos[chosen].hidden ? @"Hiện nút" : @"Ẩn nút" forState:UIControlStateNormal];
-    [bBuzz setTitle:@[@"Rung: tắt", @"Rung: nhẹ", @"Rung: vừa"][gPdBuzz] forState:UIControlStateNormal];
-    [bReset setTitle:@"Đặt lại" forState:UIControlStateNormal]; bReset.tag = 0;
+    PdTitle(bHide, can && gPdPos[chosen].hidden ? @"Hiện nút" : @"Ẩn nút");
+    PdTitle(bBuzz, @[@"Rung: tắt", @"Rung: nhẹ", @"Rung: vừa"][gPdBuzz]);
+    PdTitle(bReset, @"Đặt lại"); bReset.tag = 0;
 }
 - (void)setEditing:(BOOL)v {
     [self releaseAll];
@@ -413,7 +424,7 @@ static void PdLink(void);
 - (void)onHide { if (chosen < 0 || chosen == PC_GUIDE) return; gPdPos[chosen].hidden = !gPdPos[chosen].hidden; [self saveAll]; [self syncPanel]; [self refresh]; }
 - (void)onBuzz { gPdBuzz = (gPdBuzz + 1) % 3; PdTapBuzz(); [self saveAll]; [self syncPanel]; }
 - (void)onReset {                                 // bam lan hai moi xoa bo cuc da chinh
-    if (!bReset.tag) { bReset.tag = 1; [bReset setTitle:@"Chắc chưa?" forState:UIControlStateNormal]; return; }
+    if (!bReset.tag) { bReset.tag = 1; PdTitle(bReset, @"Chắc chưa?"); return; }
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"pad_layout"];
     chosen = -1; gPdAlpha = 0.75f; gPdLook = 1; [self saveSliders]; [self loadLayout]; [self syncPanel]; [self place];
 }

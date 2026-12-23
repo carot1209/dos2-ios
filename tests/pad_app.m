@@ -96,7 +96,9 @@ static UIView *Hit(CGPoint p) { return [UIApplication.sharedApplication.delegate
     CGPoint a = At(PC_A); [gPdView down:f1 at:a]; [gPdView move:f1 at:CGPointMake(a.x - 30, a.y + 40)]; [gPdView up:f1 at:a cancelled:NO];
     CHECK(fabs(At(PC_A).x - a.x + 30) < 1 && fabs(At(PC_A).y - a.y - 40) < 1 && !gPdDown[PB_A], @"keo nut A, khong bam nham vao game");
     gPdView->sSize.value = 1.5; [gPdView onSize]; CHECK(fabs(gPdPos[PC_A].s - 1.5) < 0.01 && gPdPos[PC_B].s < 1.2, @"doi co rieng nut A");
-    Tap(PC_VIEW); [gPdView onHide]; Wait(0.2); Shot(@"4_chinh.png");
+    Shot(@"4_chinh.png"); Tap(PC_VIEW); [gPdView onHide]; Wait(0.2); Shot(@"5_an_mot_nut.png");
+    CHECK([gPdView->bHide.titleLabel.text isEqualToString:@"Hiện nút"] && gPdView->bHide.titleLabel.bounds.size.width > 20, @"nut an/hien co chu");
+    gPdView->panelOff = CGPointMake(-120, 40); [gPdView place]; CHECK(fabs(gPdView->panel.center.x - z.width / 2 + 120) < 1, @"doi bang chinh sang cho khac");
     gPdView->sLook.value = 2; [gPdView onLook]; [gPdView onBuzz]; CHECK(gPdBuzz == 2 && [NSUserDefaults.standardUserDefaults floatForKey:@"pad_look"] == 2, @"doi muc rung, luu toc xoay"); [gPdView onDone];
     CHECK(!gPdView->editing && PdHit(At(PC_VIEW).x, At(PC_VIEW).y, z.width, z.height, YES, NO) != PC_VIEW, @"nut View da an");
     float ax = gPdPos[PC_A].x; [gPdView loadLayout]; CHECK(fabsf(gPdPos[PC_A].x - ax) < 0.001 && gPdPos[PC_VIEW].hidden, @"mo lai van con bo cuc da chinh");
@@ -104,8 +106,11 @@ static UIView *Hit(CGPoint p) { return [UIApplication.sharedApplication.delegate
     UIAlertController *al = [UIAlertController alertControllerWithTitle:@"thu" message:nil preferredStyle:UIAlertControllerStyleAlert];
     [self.window.rootViewController presentViewController:al animated:NO completion:nil]; Wait(0.5); PadTick(YES);
     UIView *top = Hit(CGPointMake(z.width / 2, z.height / 2)); BOOL under = ![top isDescendantOfView:gPdView];
-    CHECK(under, @"hop thoai cua iOS nam tren tay cam"); [al dismissViewControllerAnimated:NO completion:nil]; Wait(0.3);
-    PadTick(NO); CHECK(!gPdView && [Hit(CGPointMake(100, 100)) isKindOfClass:[Game class]], @"tat trong Cai dat: go han");
+    CHECK(under, @"hop thoai cua iOS nam tren tay cam"); [al dismissViewControllerAnimated:NO completion:nil];
+    for (int i = 0; i < 30 && [Hit(CGPointMake(100, 100)) isDescendantOfView:gPdView] == NO; i++) Wait(0.1);          // cho hop thoai dong han
+    UIView *pad = gPdView; PadTick(NO); UIView *h = Hit(CGPointMake(100, 100));
+    [gRes appendFormat:@"  sau khi tat, cham (100,100) roi vao %@\n", NSStringFromClass([h class])];
+    CHECK(!gPdView && !pad.superview, @"tat trong Cai dat: go han"); CHECK([h isKindOfClass:[Game class]], @"tat roi thi cham vao thang game");
     PadTick(YES); CHECK(gPdView.superview && gPdView->shown, @"bat lai duoc");
     PdRumble(0, 0.8f); PdRumble(1, 0); Wait(0.2);
 }
