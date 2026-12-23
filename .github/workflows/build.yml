@@ -5,10 +5,10 @@ on:
   workflow_dispatch:                        # chay tay: chon loai may va viec, de gui len nhieu loai may cung luc khi GitHub xep hang lau
     inputs:
       may: { description: 'Loai may', default: 'macos-15' }
-      viec: { description: 'build, tay_cam hoac ca_hai', default: 'ca_hai' }
+      viec: { description: 'build, tay_cam, ca_hai, hoac dylib (chi dich, may Intel cung duoc)', default: 'ca_hai' }
 jobs:
   build:                                    # can may chip Apple: cac bai thu chay ma arm64
-    if: ${{ inputs.viec != 'tay_cam' }}
+    if: ${{ inputs.viec != 'tay_cam' && inputs.viec != 'dylib' }}
     runs-on: ${{ inputs.may || 'macos-15' }}
     steps:
       - uses: actions/checkout@v4
@@ -75,8 +75,40 @@ jobs:
         with:
           name: DOS2ODR
           path: DOS2ODR.dylib
+  dylib:                                    # chi dich dylib va thu tay cam: may Intel thuong duoc cap ngay, con may chip Apple hay phai xep hang
+    if: ${{ inputs.viec == 'dylib' }}
+    runs-on: ${{ inputs.may || 'macos-15' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lay fishhook
+        run: git clone --depth 1 https://github.com/facebook/fishhook.git third_party/fishhook
+      - name: Chay thu tay cam ao tren macOS
+        run: |
+          clang -fobjc-arc -O2 -Wall -Isrc -framework Foundation -o test_v319 tests/test_v319.m
+          ./test_v319
+      - name: Build DOS2ODR.dylib
+        run: |
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          xcrun -sdk iphoneos clang -arch arm64 -miphoneos-version-min=14.0 -isysroot "$SDK" \
+            -dynamiclib -fobjc-arc -O2 -Wall \
+            -Ithird_party/fishhook \
+            -framework Foundation \
+            -framework QuartzCore \
+            -framework UIKit \
+            -framework CoreHaptics \
+            -framework GameController \
+            -framework CoreGraphics \
+            -install_name @rpath/DOS2ODR.dylib \
+            -o DOS2ODR.dylib src/DOS2ODR.m third_party/fishhook/fishhook.c
+          file DOS2ODR.dylib
+          xcrun -sdk iphoneos nm -u DOS2ODR.dylib | head -50
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DOS2ODR
+          path: DOS2ODR.dylib
   tay_cam:                                  # chay lop tay cam tren iPhone gia lap, bam thu va chup hinh; may Intel cung chay duoc
-    if: ${{ inputs.viec != 'build' }}
+    if: ${{ inputs.viec != 'build' && inputs.viec != 'dylib' }}
     runs-on: ${{ inputs.may || 'macos-15' }}
     timeout-minutes: 25                       # may gia lap co luc khoi dong mat hon 8 phut
     steps:
