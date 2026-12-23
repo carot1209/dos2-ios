@@ -2,9 +2,9 @@
 """Va file chay DOS2 iOS 3.6.72, cap nhat menu Cai dat, dat dylib moi va dong IPA nho.
 
   python va_ipa.py                     va file chay + Root.plist (chua dong IPA)
-  python va_ipa.py --dylib X.dylib     them: chep dylib va dong DOS2_iPhone_v3.17.ipa
+  python va_ipa.py --dylib X.dylib     them: chep dylib va dong DOS2_iPhone_v3.18.ipa
 
-Chay lai nhieu lan khong sao. File goc duoc luu canh Payload voi duoi .truoc_v3.17.
+Chay lai nhieu lan khong sao. File goc duoc luu canh Payload voi duoi .truoc_v3.18.
 """
 import argparse, os, plistlib, shutil, struct, sys, zipfile
 
@@ -12,7 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BUILD = os.path.normpath(os.path.join(HERE, "..", "..", "builds", "dos2-3.6.72"))
 APPREL = "Payload/Divinity Original Sin 2.app"
 EXE = "Divinity Original Sin 2"
-VERSION = "v3.17"
+VERSION = "v3.18"
 NOP = 0xD503201F
 TEXT_VM = 0x100000000
 
@@ -98,7 +98,7 @@ def patch_plist(path, backup):
         k = p.get("Key")
         if k == "clear_on_demand_resources_on_start" or p.get("Title") == "Debug":
             continue                    # bat nham la game xoa sach Documents/Data
-        if k in ("gfx_preset", "odr_log_files", "gfx_server_fps", "gfx_bench", "gc_skip", "mem_trace", "gfx_heap_grow", "mem_swap", "cpu_prof", "gpu_queue", "cpu_workers"):
+        if k in ("gfx_preset", "odr_log_files", "gfx_server_fps", "gfx_bench", "gc_skip", "mem_trace", "gfx_heap_grow", "mem_swap", "cpu_prof", "gpu_queue", "cpu_workers", "swap_warm"):
             continue
         if k == "gfx_scale":
             out.append(toggle("gfx_preset", "Cau hinh iPhone 11 Pro Max", False))
@@ -109,6 +109,7 @@ def patch_plist(path, backup):
         if k == "gfx_thermal_cap":
             out.append(toggle("gfx_heap_grow", "Khong giu san RAM do hoa (tiet kiem RAM)", True))
             out.append(toggle("mem_swap", "Dung file tam thay RAM (cho map nang)", True))
+            out.append(toggle("swap_warm", "Giu san du lieu hay dung (bot khung giua tran)", True))
             out.append(multi("gpu_queue", "Hang doi lenh GPU", ["Mac dinh (256)", "32 (nhu ban goc)", "64", "128", "256", "512"], [0, 32, 64, 128, 256, 512]))
             out.append(toggle("cpu_workers", "Uu tien luong phu (bot khung)", True))
             out.append(NEW["gfx_server_fps"])
@@ -120,7 +121,7 @@ def patch_plist(path, backup):
             out.append(toggle("gc_skip", "Bo qua Game Center luc mo game", True))
     d["PreferenceSpecifiers"] = out
     keys = [p["Key"] for p in out if "Key" in p]
-    missing = [k for k in NEW if k not in keys] + [k for k in ("gfx_preset", "odr_log_files", "gc_skip", "mem_trace", "gfx_heap_grow", "mem_swap", "cpu_prof", "gpu_queue", "cpu_workers") if k not in keys]
+    missing = [k for k in NEW if k not in keys] + [k for k in ("gfx_preset", "odr_log_files", "gc_skip", "mem_trace", "gfx_heap_grow", "mem_swap", "cpu_prof", "gpu_queue", "cpu_workers", "swap_warm") if k not in keys]
     if missing or len(keys) != len(set(keys)):
         sys.exit("LOI: Root.plist khong nhu cho doi: " + str(missing))
     new = plistlib.dumps(d, fmt=fmt, sort_keys=False)

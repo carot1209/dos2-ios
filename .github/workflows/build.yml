@@ -41,6 +41,11 @@ jobs:
           clang -arch arm64 -fobjc-arc -O2 -Wall -Isrc -Ithird_party/fishhook -framework Foundation -framework QuartzCore \
             -framework Metal -o test_v317 tests/test_v317.m third_party/fishhook/fishhook.c
           ./test_v317
+      - name: Chay thu giu nong trang cua file tam tren macOS
+        run: |
+          clang -arch arm64 -fobjc-arc -O2 -Wall -Isrc -Ithird_party/fishhook -framework Foundation -framework QuartzCore \
+            -framework Metal -lc++ -o test_v318 tests/test_v318.m third_party/fishhook/fishhook.c
+          ./test_v318
       - name: Build DOS2ODR.dylib
         run: |
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
