@@ -41,3 +41,25 @@ static void InstallMovie(void) {
     ok = ok && SlotSwap(kVA_MovVt + 0x90, kVA_MovOpen, 0xd10383ff, h_movOpen, (void **)&gMovOpen);
     LogLine(@"PHIM: sua cach mo phim=%d", ok);
 }
+
+// v3.24 (Dot 1 - muc 1.7): thu A/B co 0x2 doc thang file cho cac goi khong nen lien khoi chua co co nay (toan bo la goi DOS2iOS*).
+// Tuong thich voi h_movOpen o tren: khi co 0x2 da bat san, h_movOpen khong dong vao co nua.
+static BOOL gPakDirect = NO;
+static unsigned gPakDirectDone = 0, gPakDirectSeen = 0;
+static unsigned PakDirectApply(void) {
+    if (!gEngineOK) return 0;
+    uint8_t **hold = *(uint8_t ***)(kVA_PakMgr + gSlide), *m = hold ? *hold : NULL;
+    if (!m) return 0;
+    uint8_t **list = *(uint8_t ***)(m + 0x20);
+    unsigned n = list ? ArrLen(m + 0x18) : 0, changed = 0;
+    for (unsigned i = 0; i < n; i++) {
+        uint8_t *p = list[i];
+        if (p && !(p[0x1e] & 6)) { p[0x1e] |= 2; changed++; }
+    }
+    gPakDirectDone += changed;
+    if (changed || n != gPakDirectSeen) {
+        gPakDirectSeen = n;
+        if (changed) LogLine(@"PAK: da bat co doc thang 0x2 cho +%u goi (tong %u/%u)", changed, gPakDirectDone, n);
+    }
+    return changed;
+}

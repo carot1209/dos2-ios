@@ -246,7 +246,7 @@ static void *h_mbufb(void *d, SEL s, const void *p, size_t n, size_t opt) {
 }
 static void *h_mheap(void *d, SEL s, void *desc) {
     void *o = METAL_CALL(((void *(*)(void *, SEL, void *))o_mheap)(d, s, desc));
-    if (!o || tMemInMetal || object_getClass((__bridge id)o) == [DOS2HeapPool class]) return o;   // cac khoi cua pool tu di qua day
+    if (!o || tMemInMetal || object_getClass((__bridge id)o) == [DOS2HeapPool class] || object_getClass((__bridge id)o) == [DOS2PlaceHeap class]) return o;   // cac khoi ben trong tu di qua day
     os_unfair_lock_lock(&gMetalLock);
     HookDealloc(o, (IMP)d_heap, &o_dheap);
     for (int i = 0; i < 64; i++) if (!gHeapList[i]) { gHeapList[i] = o; break; }
@@ -383,6 +383,7 @@ static void MemDump(double foot, double avail) {
     if (gSwapOn) SwapResident(&sr, &sd);
     LogLine(@"RAMCT %d: file tam: game dung %.0f MB, da mo %zu MB, dang nam trong RAM %.0f MB, chua luu ra file %.0f MB%s", no, MB(gSwLive), gSwMapped >> 20, sr, sd, gSwFull ? ", HET CHO" : "");
     LogLine(@"RAMCT %d: heap Metal (dang dung/kich thuoc MB):%@", no, MemHeaps());
+    LogPlaceHeapStat();
     MemByFunc(no);
     // Hai so nay cham hon va co the khoa bo cap phat mot luc, nen ghi sau cung
     LogLine(@"RAMCT %d: vung nho:%@", no, MemRegions());

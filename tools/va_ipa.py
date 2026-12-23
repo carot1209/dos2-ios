@@ -2,9 +2,9 @@
 """Va file chay DOS2 iOS 3.6.72, cap nhat menu Cai dat, dat dylib moi va dong IPA nho.
 
   python va_ipa.py                     va file chay + Root.plist (chua dong IPA)
-  python va_ipa.py --dylib X.dylib     them: chep dylib va dong DOS2_iPhone_v3.23.ipa
+  python va_ipa.py --dylib X.dylib     them: chep dylib va dong DOS2_iPhone_v3.24.ipa
 
-Chay lai nhieu lan khong sao. File goc duoc luu canh Payload voi duoi .truoc_v3.23.
+Chay lai nhieu lan khong sao. File goc duoc luu canh Payload voi duoi .truoc_v3.24.
 """
 import argparse, os, plistlib, shutil, struct, sys, zipfile
 
@@ -12,7 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BUILD = os.path.normpath(os.path.join(HERE, "..", "..", "builds", "dos2-3.6.72"))
 APPREL = "Payload/Divinity Original Sin 2.app"
 EXE = "Divinity Original Sin 2"
-VERSION = "v3.23"
+VERSION = "v3.24"
 NOP = 0xD503201F
 TEXT_VM = 0x100000000
 
@@ -99,9 +99,12 @@ GROUPS = [
 TEXT = {
     "odr_bypass": "Đọc dữ liệu từ Documents", "fake_free_space": "Báo còn nhiều dung lượng trống", "odr_log": "Ghi log (dos2odr.log)",
     "odr_log_files": "Log từng file (chỉ khi gỡ lỗi)", "mem_trace": "Đo RAM chi tiết", "cpu_prof": "Đo CPU khi tụt FPS",
+    "swap_trace": "Đo đọc lại file tạm (tốn CPU)",
     "gc_skip": "Bỏ qua Game Center khi mở game", "odr_auto_empty": "Tạo tag rỗng nếu thiếu", "odr_preinstall": "Tự cài tag ODR khi khởi động",
     "pad_on": "Tay cầm ảo kiểu Xbox", "gfx_preset": "Cấu hình iPhone 11 Pro Max", "gfx_thermal_cap": "Tự hạ xuống 20 FPS khi máy nóng",
-    "gfx_heap_grow": "Không giữ sẵn RAM đồ họa", "mem_swap": "Dùng file tạm thay RAM", "cpu_workers": "Ưu tiên luồng phụ (bớt khựng)",
+    "gfx_heap_grow": "Không giữ sẵn RAM đồ họa", "gfx_heap_slim": "Thu nhỏ các kho RAM đồ họa",
+    "gfx_shader_cache": "Giữ lại shader đã gặp (giảm khựng)", "mem_swap": "Dùng file tạm thay RAM",
+    "pak_direct": "Đọc thẳng gói dữ liệu (thử A/B)", "cpu_workers": "Ưu tiên luồng phụ (bớt khựng)",
     "gfx_bench": "Đo độ nặng hiệu ứng", "gfx_show_fps": "Hiện FPS trên màn hình",
     "gpu_queue": ("Hàng đợi lệnh GPU", ["Mặc định (256)", "32 (như bản gốc)", "64", "128", "256", "512"]),
     "gfx_server_fps": ("Nhịp AI và luật chơi", ["Mặc định (30)", "25", "20", "15"]),
@@ -148,7 +151,7 @@ def patch_plist(path, backup):
                 continue                # nhom Hieu ung (tung muc) khong con muc nao sau khi an
             out.append(p)
             continue
-        if k in HIDE or k in ("gfx_preset", "odr_log_files", "gfx_server_fps", "gfx_bench", "gc_skip", "mem_trace", "gfx_heap_grow", "mem_swap", "cpu_prof", "gpu_queue", "cpu_workers", "swap_warm", "pad_on", "odr_preinstall"):
+        if k in HIDE or k in ("gfx_preset", "odr_log_files", "gfx_server_fps", "gfx_bench", "gc_skip", "mem_trace", "gfx_heap_grow", "gfx_heap_slim", "gfx_shader_cache", "mem_swap", "swap_trace", "pak_direct", "cpu_prof", "gpu_queue", "cpu_workers", "swap_warm", "pad_on", "odr_preinstall"):
             continue
         if k == "gfx_thermal_cap":
             out.append(toggle("pad_on", "Tay cam ao kieu Xbox (mo lai game)", True))
@@ -161,7 +164,10 @@ def patch_plist(path, backup):
             out.append(toggle("odr_preinstall", "Tu cai tag ODR khi khoi dong", True))
         if k == "gfx_thermal_cap":
             out.append(toggle("gfx_heap_grow", "Khong giu san RAM do hoa (tiet kiem RAM)", True))
+            out.append(toggle("gfx_heap_slim", "Thu nho cac kho RAM do hoa", True))
+            out.append(toggle("gfx_shader_cache", "Giu lai shader da gap (giam khung)", True))
             out.append(toggle("mem_swap", "Dung file tam thay RAM (cho map nang)", True))
+            out.append(toggle("pak_direct", "Doc thang goi du lieu (thu A/B)", False))
             out.append(multi("gpu_queue", "Hang doi lenh GPU", ["Mac dinh (256)", "32 (nhu ban goc)", "64", "128", "256", "512"], [0, 32, 64, 128, 256, 512]))
             out.append(toggle("cpu_workers", "Uu tien luong phu (bot khung)", True))
             out.append(NEW["gfx_server_fps"])
@@ -170,6 +176,7 @@ def patch_plist(path, backup):
             out.append(toggle("odr_log_files", "Log tung file (chi khi go loi)", False))
             out.append(toggle("mem_trace", "Do RAM chi tiet (tim cho ton RAM)", True))
             out.append(toggle("cpu_prof", "Do CPU khi tut FPS (tim cho cham)", True))
+            out.append(toggle("swap_trace", "Do doc lai file tam (ton CPU)", False))
             out.append(toggle("gc_skip", "Bo qua Game Center luc mo game", True))
     before = {p.get("Key"): (p.get("DefaultValue"), p.get("Values")) for p in out}
     out = vietnamese(out)
@@ -177,7 +184,7 @@ def patch_plist(path, backup):
         sys.exit("LOI: doi chu lam doi gia tri")
     d["PreferenceSpecifiers"] = out
     keys = [p["Key"] for p in out if "Key" in p]
-    missing = [k for k in NEW if k not in keys] + [k for k in ("gfx_preset", "odr_log_files", "gc_skip", "mem_trace", "gfx_heap_grow", "mem_swap", "cpu_prof", "gpu_queue", "cpu_workers", "pad_on", "odr_preinstall") if k not in keys]
+    missing = [k for k in NEW if k not in keys] + [k for k in ("gfx_preset", "odr_log_files", "gc_skip", "mem_trace", "gfx_heap_grow", "gfx_heap_slim", "gfx_shader_cache", "mem_swap", "swap_trace", "pak_direct", "cpu_prof", "gpu_queue", "cpu_workers", "pad_on", "odr_preinstall") if k not in keys]
     leaked = [k for k in keys if k in HIDE]
     if missing or leaked or len(keys) != len(set(keys)):
         sys.exit("LOI: Root.plist khong nhu cho doi: thieu=%s con_sot=%s" % (missing, leaked))

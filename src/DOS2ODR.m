@@ -442,6 +442,7 @@ static int gTicks = 0;
 #import "DOS2Pad.h"
 #import "DOS2Video.h"
 #import "DOS2Movie.h"
+#import "DOS2Shader.h"
 // ---------- v3.8: dem FPS (dem so lan CAMetalLayer nextDrawable) + nhan tren man hinh ----------
 static volatile int gFrames = 0;
 static IMP orig_nextDrawable;
@@ -462,7 +463,9 @@ static void FpsTick(BOOL show) {
     NSProcessInfoThermalState heat = [NSProcessInfo processInfo].thermalState;
     UpdateFpsCap(heat);
     UpdateServerCap();
-    if (++gTicks == 20) LogGfxReadback();
+    if (++gTicks == 20) { LogGfxReadback(); LogPlaceHeapStat(); }
+    else if (gTicks == 120) LogPlaceHeapStat();
+    if (gPakDirect) PakDirectApply();
     BOOL valid = dt > 0.5 && dt < 3.0;
     if (gLog) CpuTick(f / dt, valid && gTicks > 20);
     os_unfair_lock_lock(&gGpuLock); double gpuBusy = gGpuBusy; os_unfair_lock_unlock(&gGpuLock);
@@ -477,7 +480,7 @@ static void FpsTick(BOOL show) {
     }
     if (gWinN >= 10) {
         LogLine(@"FPS 10s: tb=%.1f thap=%.0f khoa=%d nhiet=%s", gWinFrames / gWinTime, gWinMin, gCapNow, ThermalName(heat));
-        if (gLog) { CpuTick10(); LoadTick10(); ProfTick10(gFrameTotal); QueueTick10(gFrameTotal); }
+        if (gLog) { CpuTick10(); LoadTick10(); ProfTick10(gFrameTotal); QueueTick10(gFrameTotal); ShaderTick10(); }
         gWinN = 0; gWinFrames = 0; gWinTime = 0;
     }
     static BOOL wasBench = NO;
@@ -643,7 +646,7 @@ static void PadCamera(void) {                     // nang toc do xoay toi da khi
 __attribute__((constructor)) static void DOS2ODRInit(void) {
     @autoreleasepool {
         NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-        [ud registerDefaults:@{ @"odr_bypass": @YES, @"fake_free_space": @YES, @"odr_log": @YES, @"odr_auto_empty": @YES, @"odr_preinstall": @YES, @"odr_log_files": @NO, @"gfx_preset": @NO, @"gfx_scale": @0, @"gfx_fps": @0, @"gfx_show_fps": @NO, @"gfx_thermal_cap": @YES, @"gfx_server_fps": @0, @"gfx_bench": @NO, @"mem_trace": @YES, @"gc_skip": @YES, @"gfx_heap_grow": @YES, @"mem_swap": @YES, @"cpu_prof": @YES, @"gpu_queue": @0, @"pad_on": @YES, @"cpu_workers": @YES }];
+        [ud registerDefaults:@{ @"odr_bypass": @YES, @"fake_free_space": @YES, @"odr_log": @YES, @"odr_auto_empty": @YES, @"odr_preinstall": @YES, @"odr_log_files": @NO, @"gfx_preset": @NO, @"gfx_scale": @0, @"gfx_fps": @0, @"gfx_show_fps": @NO, @"gfx_thermal_cap": @YES, @"gfx_server_fps": @0, @"gfx_bench": @NO, @"mem_trace": @YES, @"gc_skip": @YES, @"gfx_heap_grow": @YES, @"gfx_heap_slim": @YES, @"gfx_shader_cache": @YES, @"mem_swap": @YES, @"swap_trace": @NO, @"pak_direct": @NO, @"cpu_prof": @YES, @"gpu_queue": @0, @"pad_on": @YES, @"cpu_workers": @YES }];
         gFakeFree = [ud boolForKey:@"fake_free_space"];
         BOOL logOn = [ud boolForKey:@"odr_log"];
         gLogFiles = logOn && [ud boolForKey:@"odr_log_files"];
@@ -684,12 +687,16 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
         // v3.21: iOS khong bao cho game khi doi trong app Cai dat, nen tu doc lai moi lan quay lai game
         [[NSNotificationCenter defaultCenter] addObserverForName:@"UIApplicationDidBecomeActiveNotification" object:nil queue:nil
                                                       usingBlock:^(NSNotification *n) { (void)n; [[NSUserDefaults standardUserDefaults] synchronize]; ReadServerConfig(); ReadLiveConfig(); ReadFpsConfig(); }];
+        [[NSNotificationCenter defaultCenter] addObserverForName:@"UIApplicationWillResignActiveNotification" object:nil queue:nil
+                                                      usingBlock:^(NSNotification *n) { (void)n; ShaderFlushAsync(); }];
         @try { InstallEngineHooks(); } @catch (NSException *ex) { LogLine(@"ENGINE loi: %@", ex.reason); }
+        if (gEngineOK) gPlacePtrAddr = (const uint64_t *)(kVA_PlacePtr + gSlide);
         if ([ud boolForKey:@"gc_skip"]) { @try { InstallGameCenterSkip(); } @catch (NSException *ex) { LogLine(@"GC loi: %@", ex.reason); } }
         if (logOn) { @try { InstallGpuTimer(); } @catch (NSException *ex) { LogLine(@"GPU loi: %@", ex.reason); } }
-        if ([ud boolForKey:@"gfx_heap_grow"]) { @try { InstallHeapGrow(); } @catch (NSException *ex) { LogLine(@"HEAP loi: %@", ex.reason); } }
+        @try { InstallHeapHooks([ud boolForKey:@"gfx_heap_grow"], [ud boolForKey:@"gfx_heap_slim"]); } @catch (NSException *ex) { LogLine(@"HEAP loi: %@", ex.reason); }
+        if ([ud boolForKey:@"gfx_shader_cache"]) { @try { InstallShaderCache(docs); } @catch (NSException *ex) { LogLine(@"SHADER loi: %@", ex.reason); } }
         if ([ud boolForKey:@"mem_swap"]) { @try { InstallSwap(NSTemporaryDirectory()); } @catch (NSException *ex) { LogLine(@"SWAP loi: %@", ex.reason); } }
-        if (logOn) { @try { StartWarm(NO); }         // v3.19: chi do; giu nong lam doc file nhieu hon (do tren may 23/12/2026)
+        if (logOn && [ud boolForKey:@"swap_trace"]) { @try { StartWarm(NO); }   // v3.24 (1.6): chi quet mincore khi bat do de bot ~1 ms CPU/khung
             @catch (NSException *ex) { LogLine(@"GIUNONG loi: %@", ex.reason); } }
         if (logOn && [ud boolForKey:@"mem_trace"]) { @try { StartMemTrace(); } @catch (NSException *ex) { LogLine(@"RAM loi: %@", ex.reason); } }
         { @try { InstallQueue((int)[ud integerForKey:@"gpu_queue"]); } @catch (NSException *ex) { LogLine(@"HANGDOI loi: %@", ex.reason); } }
@@ -701,6 +708,7 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
         gToast = PdToast;
         @try { InstallVideo(); if ([ud boolForKey:@"pad_on"] && InstallDialogHide()) PdEyeInstall(DlgOnScreen, &gDlgOff); } @catch (NSException *ex) { LogLine(@"VIDEO loi: %@", ex.reason); }
         @try { InstallMovie(); } @catch (NSException *ex) { LogLine(@"PHIM loi: %@", ex.reason); }
+        gPakDirect = [ud boolForKey:@"pak_direct"];
         @try { MoveRootPaks(docs); } @catch (NSException *ex) { LogLine(@"MoveRootPaks loi: %@", ex.reason); }
         if ([ud boolForKey:@"odr_preinstall"]) {
             @try { PreinstallTags(docs); }
@@ -731,7 +739,7 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
             orig_itemattr = Swz([NSFileManager class], @selector(attributesOfItemAtPath:error:), (IMP)h_itemattr);
             orig_enum = Swz([NSFileManager class], @selector(enumeratorAtURL:includingPropertiesForKeys:options:errorHandler:), (IMP)h_enum);
         }
-        LogLine(@"Loaded v3.23. odr_bypass=%d fake_free=%d log_tung_file=%d auto_empty=%d fps=%d ha_khi_nong=%d nhip_server=%d gc_skip=%d mem_trace=%d heap_grow=%d swap=%d cpu_prof=%d gpu_queue=%d cpu_workers=%d pad_on=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty, gFpsWant, gThermalCap, gServerWant, [ud boolForKey:@"gc_skip"], [ud boolForKey:@"mem_trace"], [ud boolForKey:@"gfx_heap_grow"], gSwapOn, gPfFd >= 0, gQueueOn ? gQueueSlots : 32, qosOn, [ud boolForKey:@"pad_on"]);
+        LogLine(@"Loaded v3.24. odr_bypass=%d fake_free=%d log_tung_file=%d auto_empty=%d fps=%d ha_khi_nong=%d nhip_server=%d gc_skip=%d mem_trace=%d heap_grow=%d heap_slim=%d shader_cache=%d swap=%d swap_trace=%d pak_direct=%d cpu_prof=%d gpu_queue=%d cpu_workers=%d pad_on=%d", [ud boolForKey:@"odr_bypass"], gFakeFree, gLogFiles, gAutoEmpty, gFpsWant, gThermalCap, gServerWant, [ud boolForKey:@"gc_skip"], [ud boolForKey:@"mem_trace"], gHeapGrow, gHeapSlim, gPsoOn, gSwapOn, [ud boolForKey:@"swap_trace"], gPakDirect, gPfFd >= 0, gQueueOn ? gQueueSlots : 32, qosOn, [ud boolForKey:@"pad_on"]);
         LogLine(@"ODR dir   = %@", gOdrDir);
         LogLine(@"bundle Data = %s", gBD);
         LogLine(@"docs   Data = %s", gDD);

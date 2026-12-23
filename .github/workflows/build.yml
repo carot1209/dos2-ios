@@ -63,6 +63,10 @@ jobs:
         run: |
           clang -fobjc-arc -O2 -Wall -Isrc -framework Foundation -framework QuartzCore -framework CoreGraphics -o test_v323 tests/test_v323.m
           ./test_v323
+      - name: Chay thu Dot 1 (kho RAM GPU, shader cache, co goi 0x2) tren macOS
+        run: |
+          clang -fobjc-arc -O2 -Wall -Isrc -Ithird_party/fishhook -framework Foundation -framework QuartzCore -framework CoreGraphics -framework Metal -lc++ -o test_v324 tests/test_v324.m third_party/fishhook/fishhook.c
+          ./test_v324
       - name: Build DOS2ODR.dylib
         run: |
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
@@ -71,6 +75,7 @@ jobs:
             -Ithird_party/fishhook \
             -framework Foundation \
             -framework QuartzCore \
+            -framework Metal \
             -framework UIKit \
             -framework CoreHaptics \
             -framework GameController \
@@ -103,6 +108,9 @@ jobs:
         run: |
           clang -fobjc-arc -O2 -Wall -Isrc -framework Foundation -framework QuartzCore -framework CoreGraphics -o test_v323 tests/test_v323.m
           ./test_v323
+      - name: Kiem bien dich test_v324 (chay that trong viec build co GPU Metal)
+        run: |
+          clang -fobjc-arc -O2 -Wall -Isrc -Ithird_party/fishhook -framework Foundation -framework QuartzCore -framework CoreGraphics -framework Metal -lc++ -o test_v324 tests/test_v324.m third_party/fishhook/fishhook.c
       - name: Build DOS2ODR.dylib
         run: |
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
@@ -111,6 +119,7 @@ jobs:
             -Ithird_party/fishhook \
             -framework Foundation \
             -framework QuartzCore \
+            -framework Metal \
             -framework UIKit \
             -framework CoreHaptics \
             -framework GameController \
