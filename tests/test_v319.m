@@ -114,7 +114,7 @@ int main(void) {
 
     // ---------- vuot man hinh: lam lai phep tinh cua game (0x100b89164 -> camera 0x1017454f8) roi cong tong goc xoay ----------
     gPdDead = 0.244f;
-#define CAM(o, floor) ({ float m = fabsf(o), u = m <= gPdDead ? 0 : (m - gPdDead) / (1 - gPdDead); u <= (floor) ? 0 : copysign((u - 0.65) / 0.35, o); })
+#define CAM(expr, floor) ({ float o = (expr), m = fabsf(o), u = m <= gPdDead ? 0 : (m - gPdDead) / (1 - gPdDead); u <= (floor) ? 0 : copysign((u - 0.65) / 0.35, o); })
     CHECK(PdCamSpeed(90, YES) == 270 && gPdBoost == 3 && PdCamSpeed(270, NO) == 90 && gPdBoost == 1 && PdCamSpeed(55, YES) == 55 && gPdBoost == 1, "toc do camera: tay ao 270, cam ung 90, so la thi de nguyen");
     gPdReal = YES; CHECK(PdCamSpeed(270, YES) == 90 && gPdBoost == 1, "tay cam that: tra lai 90 do/giay cua game"); gPdReal = NO; PdCamSpeed(90, YES);
     const double fps[4] = {60, 30, 20, 13}, spd[5] = {15, 60, 200, 600, 1200};

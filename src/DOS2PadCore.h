@@ -247,7 +247,7 @@ static void PdDefaults(float W, float H, float L, float R) {                    
         {l - 8 * k, 36 * k}, {l - 8 * k, 88 * k}, {l, 196 * k},
         {r + 8 * k, 36 * k}, {r + 8 * k, 88 * k}, {r, 196 * k - d}, {r - d, 196 * k}, {r + d, 196 * k}, {r, 196 * k + d},
         {r, 302 * k}, {W / 2 - 58 * k, 46 * k}, {W / 2 + 58 * k, 46 * k}, {W / 2, 26 * k},
-        {l - 24 * k, 372 * k}, {l + 24 * k, 372 * k}, {l - 72 * k, 372 * k}, {l + 72 * k, 372 * k},      // mot hang sat mep duoi, ngay duoi can trai
+        {l - 16 * k, 372 * k}, {l + 32 * k, 372 * k}, {l - 64 * k, 372 * k}, {l + 80 * k, 372 * k},      // mot hang sat mep duoi, ngay duoi can trai
     };
     for (int i = 0; i < PC_N; i++) gPdPos[i] = (PdPos){at[i][0] / W, at[i][1] / H, k, NO};
 }
