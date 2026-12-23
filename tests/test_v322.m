@@ -1,6 +1,7 @@
 // Chay tren macOS: trang Video trong game va nut an khung thoai. Dung mot vung nho gia lam file chay cua game, dat dung dia chi va gia tri nhu ban 3.6.72.
 #import <Foundation/Foundation.h>
 #include <sys/mman.h>
+#include <wchar.h>
 static void LogLine(NSString *fmt, ...) {
     va_list ap; va_start(ap, fmt);
     NSString *s = [[NSString alloc] initWithFormat:fmt arguments:ap];
