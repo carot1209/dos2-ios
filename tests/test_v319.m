@@ -141,6 +141,18 @@ int main(void) {
         PdLookEnd(0.08); int m = 0; while (PdLookStep(0, dt) != 0 && m < 100) m++;
         CHECK(fabs(sum - rate * 2) < fabs(rate) * 0.2 && !dung && m * dt < 0.55, "giu yen o %.0f FPS: quay deu %.0f diem/giay (dat %.0f), tha tay dung sau %.2f giay", fps[k], sum / 2, rate, m * dt);
     }
+    // app khac (Cai dat) doi gia tri khi minh dang chay: phai doc lai duoc ngay
+    @autoreleasepool {
+        NSUserDefaults *u = [NSUserDefaults standardUserDefaults]; __block int bao = 0;
+        id ob = [[NSNotificationCenter defaultCenter] addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; bao++; }];
+        [u setBool:NO forKey:@"gfx_bench"]; [u synchronize]; BOOL truoc = [u boolForKey:@"gfx_bench"];
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.3]]; bao = 0;
+        int rc = system([[NSString stringWithFormat:@"/usr/bin/defaults write %@ gfx_bench -bool YES", [NSProcessInfo processInfo].processName] UTF8String]);
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1]];
+        printf("     app khac doi cai dat: he thong bao %d lan\n", bao);
+        [u synchronize]; CHECK(rc == 0 && !truoc && [u boolForKey:@"gfx_bench"], "doc lai thay gia tri app khac vua doi");
+        [[NSNotificationCenter defaultCenter] removeObserver:ob]; [u removeObjectForKey:@"gfx_bench"];
+    }
     PdLookEnd(0); PdCamSpeed(90, NO);
     CHECK(PdLookAxis(3, 2) == -1 && PdLookAxis(20, 12) == 0 && PdLookAxis(5, -20) == 1, "vuot ngang la xoay, doc la phong, cham nhe khong tinh");
     PdLookAdd(1, 30); usleep(20000); CHECK(Val(G(G(g, "rightThumbstick"), "yAxis")) > 0.8f && Val(G(G(g, "rightThumbstick"), "xAxis")) == 0, "vuot len: game thay can phai day len");

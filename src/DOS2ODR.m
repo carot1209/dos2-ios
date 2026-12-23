@@ -503,7 +503,7 @@ static void FpsTick(BOOL show) {
     if (MSG(id (*)(id, SEL), gFpsLabel, sel_registerName("superview")) != win)
         MSG(void (*)(id, SEL, id), win, sel_registerName("addSubview:"), gFpsLabel);
     MSG(void (*)(id, SEL, id), win, sel_registerName("bringSubviewToFront:"), gFpsLabel);
-    MSG(void (*)(id, SEL, id), gFpsLabel, sel_registerName("setText:"), bench ? [NSString stringWithFormat:@"DANG DO %d/%d", gBench + 1, kBenchSteps] : [NSString stringWithFormat:@"%d FPS", f]);
+    MSG(void (*)(id, SEL, id), gFpsLabel, sel_registerName("setText:"), bench ? [NSString stringWithFormat:@"ĐANG ĐO %d/%d", gBench + 1, kBenchSteps] : [NSString stringWithFormat:@"%d FPS", f]);
 }
 static void StartFpsCounter(BOOL show) {
     Class ml = objc_getClass("CAMetalLayer");
@@ -679,6 +679,9 @@ __attribute__((constructor)) static void DOS2ODRInit(void) {
         ReadLiveConfig();
         [[NSNotificationCenter defaultCenter] addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil
                                                       usingBlock:^(NSNotification *n) { (void)n; ReadServerConfig(); ReadLiveConfig(); }];
+        // v3.21: iOS khong bao cho game khi doi trong app Cai dat, nen tu doc lai moi lan quay lai game
+        [[NSNotificationCenter defaultCenter] addObserverForName:@"UIApplicationDidBecomeActiveNotification" object:nil queue:nil
+                                                      usingBlock:^(NSNotification *n) { (void)n; [[NSUserDefaults standardUserDefaults] synchronize]; ReadServerConfig(); ReadLiveConfig(); }];
         @try { InstallEngineHooks(); } @catch (NSException *ex) { LogLine(@"ENGINE loi: %@", ex.reason); }
         if ([ud boolForKey:@"gc_skip"]) { @try { InstallGameCenterSkip(); } @catch (NSException *ex) { LogLine(@"GC loi: %@", ex.reason); } }
         if (logOn) { @try { InstallGpuTimer(); } @catch (NSException *ex) { LogLine(@"GPU loi: %@", ex.reason); } }
