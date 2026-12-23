@@ -38,7 +38,7 @@ static intptr_t gSlide = 0;
 static BOOL gEngineOK = NO, gPatched = NO;
 static int gFpsWant = 30, gCapNow = 0;
 static BOOL gThermalCap = YES;
-static IMP orig_physmem, orig_modesize;
+static IMP orig_physmem, orig_modesize, orig_modes;
 
 static uint32_t CodeAt(uint64_t va) { return *(const uint32_t *)(va + gSlide); }
 static uint8_t *EngineSettings(void) { return gEngineOK ? *(uint8_t *volatile *)(kVA_Settings + gSlide) : NULL; }
@@ -90,6 +90,7 @@ static int GfxValue(const GfxField *f, NSUserDefaults *ud, BOOL preset, int tier
 }
 static int GfxRead(const uint8_t *s, const GfxField *f) { return f->size == 1 ? s[f->off] : *(const int32_t *)(s + f->off); }
 
+static BOOL GammaOK(float g) { return g > 0.2f && g < 5; }
 static void WriteGfx(uint8_t *s, unsigned long long ramMB) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     BOOL preset = [ud boolForKey:@"gfx_preset"];
@@ -100,6 +101,8 @@ static void WriteGfx(uint8_t *s, unsigned long long ramMB) {
         if (kGfx[i].size == 1) s[kGfx[i].off] = (uint8_t)v; else *(int32_t *)(s + kGfx[i].off) = v;
         [d appendFormat:@" %s=%d", kGfx[i].name, v];
     }
+    float g = [ud floatForKey:@"gfx_gamma"];                         // v3.22: chi co khi nguoi dung keo Gamma trong trang Video
+    if (GammaOK(g)) { *(float *)(s + 0x2c) = g; [d appendFormat:@" Gamma=%.2f", g]; }
     LogLine(@"GFX: RAM %llu MB, preset=%d, da ghi:%@", ramMB, preset, d);
 }
 // Doc lai sau khi game chay de biet engine co giu gia tri khong
@@ -128,18 +131,51 @@ static int ResPercent(void) {
     if (p <= 0) p = [ud boolForKey:@"gfx_preset"] ? kPresetScale : 100;
     return (int)MAX(33L, MIN(100L, p));
 }
+static CGSize ModeFor(CGSize z, int pct) {                           // luon tra ve chieu dai truoc
+    double lo = MAX(z.width, z.height), sh = MIN(z.width, z.height);
+    if (lo <= 0 || sh <= 0) return z;
+    double base = MIN(lo, 1920.0);
+    if (pct >= 100) return CGSizeMake(base, ceil(base * sh / lo));   // giong engine tu ep ve 1920 chieu ngang
+    long W = (long)(base * pct / 100.0) & ~1L, H = (long)(W * sh / lo + 0.5) & ~1L;
+    return CGSizeMake(W, H);
+}
 static CGSize h_modesize(id self, SEL _cmd) {
     uint64_t ret = (uint64_t)__builtin_return_address(0) - (uint64_t)gSlide;
     CGSize z = ((CGSize (*)(id, SEL))orig_modesize)(self, _cmd);
     if (ret < kVA_ModesBegin || ret >= kVA_ModesEnd) return z;       // chi doi khi engine hoi, UIKit van nhan so that
     int pct = ResPercent();
-    double lo = MAX(z.width, z.height), sh = MIN(z.width, z.height);
-    if (pct >= 100 || lo <= 0 || sh <= 0) return z;                  // 100% = engine tu ep ve 1920 chieu ngang
-    double base = MIN(lo, 1920.0);
-    long W = (long)(base * pct / 100.0) & ~1L, H = (long)(W * sh / lo + 0.5) & ~1L;
+    if (pct >= 100 || z.width <= 0 || z.height <= 0) return z;
+    CGSize m = ModeFor(z, pct);
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ LogLine(@"GFX: do phan giai %d%% -> %ldx%ld (man hinh %.0fx%.0f)", pct, W, H, lo, sh); });
-    return z.width >= z.height ? CGSizeMake(W, H) : CGSizeMake(H, W);
+    dispatch_once(&once, ^{ LogLine(@"GFX: do phan giai %d%% -> %.0fx%.0f (man hinh %.0fx%.0f)", pct, m.width, m.height, z.width, z.height); });
+    return z.width >= z.height ? m : CGSizeMake(m.height, m.width);
+}
+// v3.22: trang Video trong game hoi danh sach do phan giai -> dua dung cac muc % nhu trong app Cai dat
+static const int kPct[] = {33, 40, 50, 60, 67, 75, 100};
+#define kPctCount ((int)(sizeof(kPct) / sizeof(kPct[0])))
+static volatile BOOL gModeWant = NO;                                 // chi bat luc game dang dung trang do
+static CGSize gScreenMode;                                           // co that cua man hinh, diem anh
+@interface D2Mode : NSObject { @public CGSize z; }
+- (CGSize)size;
+@end
+@implementation D2Mode
+- (CGSize)size { return z; }
+@end
+static NSArray *VideoModes(CGSize screen) {
+    static NSArray *list;                                            // giu mai: game duyet ma khong giu ho
+    gScreenMode = screen;
+    if (list) return list;
+    NSMutableArray *a = [NSMutableArray array];
+    for (int i = 0; i < kPctCount; i++) { D2Mode *m = [D2Mode new]; m->z = ModeFor(screen, kPct[i]); [a addObject:m]; }
+    return list = [a copy];
+}
+static NSArray *h_modes(id self, SEL _cmd) {
+    uint64_t ret = (uint64_t)__builtin_return_address(0) - (uint64_t)gSlide;
+    NSArray *a = ((NSArray *(*)(id, SEL))orig_modes)(self, _cmd);
+    if (!gModeWant || ret < kVA_ModesBegin || ret >= kVA_ModesEnd) return a;
+    CGSize top = CGSizeZero;
+    for (id m in a) { CGSize z = ((CGSize (*)(id, SEL))orig_modesize)(m, @selector(size)); if (z.width * z.height > top.width * top.height) top = z; }
+    return top.width > 0 ? VideoModes(top) : a;
 }
 
 // ---------- Khoa FPS theo cau hinh va nhiet do ----------
@@ -184,4 +220,7 @@ static void InstallEngineHooks(void) {
     Class sm = objc_getClass("UIScreenMode");
     m = sm ? class_getInstanceMethod(sm, @selector(size)) : NULL;
     if (m) orig_modesize = method_setImplementation(m, (IMP)h_modesize); else LogLine(@"ENGINE: khong thay UIScreenMode size");
+    Class sc = objc_getClass("UIScreen");
+    Method ms = sc && m ? class_getInstanceMethod(sc, sel_registerName("availableModes")) : NULL;
+    if (ms) orig_modes = method_setImplementation(ms, (IMP)h_modes);
 }

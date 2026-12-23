@@ -65,6 +65,8 @@ static CGPoint At(int i) { CGSize z = gPdView.bounds.size; return CGPointMake(gP
 static void Wait(double s) { [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:s]]; }
 static void Tap(int i) { id f = [NSObject new]; [gPdView down:f at:At(i)]; [gPdView up:f at:At(i) cancelled:NO]; }
 static UIView *Hit(CGPoint p) { return [UIApplication.sharedApplication.delegate.window hitTest:p withEvent:nil]; }
+static BOOL gTDlg = NO, gTOff = NO;
+static BOOL TDlg(void) { return gTDlg; }
 @implementation AppDelegate
 - (void)openConnectedMFiDevices { }
 - (void)gameControllerDidConnect:(NSNotification *)n {
@@ -160,6 +162,20 @@ static UIView *Hit(CGPoint p) { return [UIApplication.sharedApplication.delegate
     [ad gameControllerDidDisconnect:nt(t1)]; PadTick();
     CHECK(gGot.count == 1 && !gPdView.hidden && !gPdDown[PB_A] && PdAxisRead(PX_LY) == 0 && !g1.valueChangedHandler, @"rut tay that: nut hien lai, khong ket nut nao, game khong thay mat tay cam");
     [gPdView down:f1 at:At(PC_A)]; CHECK(gPdDown[PB_A], @"nut tren man hinh lai dung duoc"); [gPdView up:f1 at:s cancelled:NO];
+    // ---------- nut an khung thoai ----------
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"eye_pos"];
+    PdEyeInstall(TDlg, &gTOff); Wait(1.6); CHECK(!gPdEye || gPdEye.hidden, @"khong co thoai: khong co nut an khung");
+    gTDlg = YES; Wait(0.5); CHECK(gPdEye && !gPdEye.hidden, @"dang thoai: nut an khung hien ra");
+    CGPoint ec = gPdEye.center; UIView *eh = Hit(ec); CHECK([eh isDescendantOfView:gPdEye], @"ngon tay cham trung nut an khung");
+    BOOL clear = YES; for (int i = 0; i < PC_N; i++) if (CGRectIntersectsRect(gPdView->ctl[i].frame, gPdEye.frame)) clear = NO;
+    CHECK(clear, @"nut an khung khong de len nut tay cam nao"); Shot(@"6_khung_thoai.png");
+    [gPdEye sendActionsForControlEvents:UIControlEventTouchUpInside]; CHECK(gTOff, @"bam lan dau: an khung"); Wait(0.3); Shot(@"7_da_an_khung.png");
+    [gPdEye sendActionsForControlEvents:UIControlEventTouchUpInside]; CHECK(!gTOff, @"bam lan hai: hien lai khung");
+    [ad gameControllerDidConnect:nt(t1)]; PadTick(); CHECK(gPdView.hidden && !gPdEye.hidden, @"dang dung tay cam that van an duoc khung"); [ad gameControllerDidDisconnect:nt(t1)]; PadTick();
+    [NSUserDefaults.standardUserDefaults setObject:@[@0.5, @0.5] forKey:@"eye_pos"]; gTDlg = NO; Wait(0.5); CHECK(gPdEye.hidden, @"het thoai: nut bien mat");
+    gTDlg = YES; Wait(0.5); CHECK(fabs(gPdEye.center.x - z.width / 2) < 1, @"nho cho nut da keo toi"); gTDlg = NO;
+    PdToast(@"Đã lưu. Độ phân giải và texture sẽ đổi ở lần mở game sau."); Wait(0.3); UIView *tl = nil; for (UIView *q in self.window.subviews) if ([q.accessibilityIdentifier isEqualToString:@"DOS2Toast"]) tl = q;
+    CHECK(tl && tl.frame.origin.x > 0 && CGRectGetMaxX(tl.frame) < z.width, @"dong bao vua man hinh"); Shot(@"8_dong_bao.png");
     PdRumble(0, 0.8f); PdRumble(1, 0); Wait(0.2);
 }
 @end

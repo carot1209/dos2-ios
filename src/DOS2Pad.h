@@ -412,6 +412,83 @@ static void PdTitle(UIButton *b, NSString *t) {     // nut kieu he thong doi chu
 - (void)onDone { [self setEditing:NO]; }
 @end
 
+// ---------- nut an khung thoai (v3.22) ----------
+// Nam ngoai lop tay cam ao de van dung duoc khi cam tay cam that. Chi hien luc game dang mo khung thoai; giu va keo de doi cho.
+static BOOL (*gPdDialog)(void);                   // khung thoai co dang mo khong
+static BOOL *gPdDlgOff;                           // YES = dang an
+@interface D2Eye : UIButton
+@end
+static D2Eye *gPdEye;
+@implementation D2Eye
+- (instancetype)initWithFrame:(CGRect)f {
+    if (!(self = [super initWithFrame:f])) return nil;
+    self.accessibilityIdentifier = @"DOS2Eye"; self.hidden = YES;
+    self.backgroundColor = [UIColor colorWithWhite:0.06 alpha:0.42]; self.tintColor = UIColor.whiteColor;
+    self.layer.borderWidth = 1.6; self.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.75].CGColor;
+    [self addTarget:self action:@selector(flip) forControlEvents:UIControlEventTouchUpInside];
+    [self addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(drag:)]];
+    return self;
+}
+- (void)place {
+    CGSize z = self.superview.bounds.size;
+    CGFloat k = fmin(z.height / 414, 1.6);
+    NSArray *a = [[NSUserDefaults standardUserDefaults] arrayForKey:@"eye_pos"];
+    BOOL ok = a.count == 2 && [a[0] isKindOfClass:[NSNumber class]] && [a[1] isKindOfClass:[NSNumber class]];
+    self.bounds = CGRectMake(0, 0, 42 * k, 42 * k); self.layer.cornerRadius = 21 * k;
+    self.center = ok ? CGPointMake(fmin(fmax([a[0] doubleValue], 0.03), 0.97) * z.width, fmin(fmax([a[1] doubleValue], 0.05), 0.95) * z.height)
+                     : CGPointMake(z.width / 2 + 120 * k, 46 * k);      // canh nut Menu
+}
+- (void)show {
+    BOOL off = *gPdDlgOff;
+    [self setImage:[UIImage systemImageNamed:off ? @"eye" : @"eye.slash" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:self.bounds.size.height * 0.40 weight:UIImageSymbolWeightSemibold]]
+          forState:UIControlStateNormal];
+    self.alpha = off ? fminf(gPdAlpha, 0.45f) : gPdAlpha;                          // khung da an thi nut cung mo bot
+}
+- (void)flip {
+    __atomic_store_n(gPdDlgOff, !*gPdDlgOff, __ATOMIC_RELAXED);
+    PdTapBuzz(); [self show];
+    LogLine(@"KHUNGTHOAI: %@", *gPdDlgOff ? @"an" : @"hien lai");
+}
+- (void)drag:(UIPanGestureRecognizer *)g {
+    CGPoint d = [g translationInView:self.superview]; CGSize z = self.superview.bounds.size;
+    [g setTranslation:CGPointZero inView:self.superview];
+    self.center = CGPointMake(fmin(fmax(self.center.x + d.x, z.width * 0.03), z.width * 0.97), fmin(fmax(self.center.y + d.y, z.height * 0.05), z.height * 0.95));
+    if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled)
+        [[NSUserDefaults standardUserDefaults] setObject:@[@(self.center.x / z.width), @(self.center.y / z.height)] forKey:@"eye_pos"];
+}
+@end
+static void PdEyeTick(void) {                     // 5 lan moi giay, luong chinh
+    BOOL on = gPdDialog && gPdDialog();
+    if (!on) { gPdEye.hidden = YES; return; }
+    UIWindow *win = UIApplication.sharedApplication.windows.firstObject;
+    if (!win || win.bounds.size.width < win.bounds.size.height) return;
+    if (!gPdEye) gPdEye = [[D2Eye alloc] initWithFrame:CGRectZero];
+    if (gPdEye.superview != win) { [win addSubview:gPdEye]; [gPdEye place]; }
+    if (gPdEye.hidden) { [win bringSubviewToFront:gPdEye]; [gPdEye place]; gPdEye.hidden = NO; [gPdEye show]; LogLine(@"KHUNGTHOAI: hien nut an khung"); }
+    else if ((gPdEye.alpha < gPdAlpha - 0.01f) != (*gPdDlgOff && gPdAlpha > 0.45f)) [gPdEye show];                          // game tu bo trang thai an khi sang thoai khac
+}
+static void PdEyeInstall(BOOL (*open)(void), BOOL *off) {
+    gPdDialog = open; gPdDlgOff = off;
+    dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC / 5, NSEC_PER_SEC / 20);
+    dispatch_source_set_event_handler(t, ^{ @try { PdEyeTick(); } @catch (NSException *ex) { } });
+    dispatch_resume(t);
+    static dispatch_source_t keep; keep = t;
+}
+static void PdToast(NSString *s) {                // mot dong chu tu tat sau 5 giay
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIWindow *win = UIApplication.sharedApplication.windows.firstObject;
+        if (!win) return;
+        UILabel *l = [UILabel new];
+        l.text = s; l.textColor = UIColor.whiteColor; l.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold]; l.textAlignment = NSTextAlignmentCenter;
+        l.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.9]; l.layer.cornerRadius = 12; l.clipsToBounds = YES; l.accessibilityIdentifier = @"DOS2Toast";
+        CGSize z = [l sizeThatFits:win.bounds.size];
+        l.frame = CGRectMake((win.bounds.size.width - z.width - 36) / 2, win.bounds.size.height * 0.80, z.width + 36, 40);
+        [win addSubview:l];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [l removeFromSuperview]; });
+    });
+}
+
 // ---------- tay cam that di qua tay cam ao ----------
 static void PdRumbleReset(void) {                 // doi noi rung: iPhone <-> tay cam that
     dispatch_async(gPdRumQ, ^{ [gPdPlay stopAtTime:0 error:nil]; [gPdEng stopWithCompletionHandler:nil]; gPdPlay = nil; gPdEng = nil; gPdRumNow = 0; });

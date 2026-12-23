@@ -2,9 +2,9 @@
 """Va file chay DOS2 iOS 3.6.72, cap nhat menu Cai dat, dat dylib moi va dong IPA nho.
 
   python va_ipa.py                     va file chay + Root.plist (chua dong IPA)
-  python va_ipa.py --dylib X.dylib     them: chep dylib va dong DOS2_iPhone_v3.21.ipa
+  python va_ipa.py --dylib X.dylib     them: chep dylib va dong DOS2_iPhone_v3.22.ipa
 
-Chay lai nhieu lan khong sao. File goc duoc luu canh Payload voi duoi .truoc_v3.21.
+Chay lai nhieu lan khong sao. File goc duoc luu canh Payload voi duoi .truoc_v3.22.
 """
 import argparse, os, plistlib, shutil, struct, sys, zipfile
 
@@ -12,7 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BUILD = os.path.normpath(os.path.join(HERE, "..", "..", "builds", "dos2-3.6.72"))
 APPREL = "Payload/Divinity Original Sin 2.app"
 EXE = "Divinity Original Sin 2"
-VERSION = "v3.21"
+VERSION = "v3.22"
 NOP = 0xD503201F
 TEXT_VM = 0x100000000
 
