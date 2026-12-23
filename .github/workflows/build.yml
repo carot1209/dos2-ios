@@ -36,6 +36,11 @@ jobs:
             prof_mau.bin
             test_v316
           if-no-files-found: warn
+      - name: Chay thu hang doi GPU va uu tien luong phu tren macOS
+        run: |
+          clang -arch arm64 -fobjc-arc -O2 -Wall -Isrc -Ithird_party/fishhook -framework Foundation -framework QuartzCore \
+            -framework Metal -o test_v317 tests/test_v317.m third_party/fishhook/fishhook.c
+          ./test_v317
       - name: Build DOS2ODR.dylib
         run: |
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
