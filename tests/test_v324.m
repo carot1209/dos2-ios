@@ -121,20 +121,35 @@ int main(void) {
         CHECK([sp maxAvailableSizeWithAlignment:16] == kPoolBig, "1.4c: maxAvailableSizeWithAlignment tra ve kPoolBig");
         void *sbufs[20] = {0};
         int sok = 0;
-        for (int i = 0; i < 20; i++) {
-            sbufs[i] = EBuf(shHeap, 512 << 10, MTLResourceStorageModeShared | MTLResourceCPUCacheModeWriteCombined);
-            if (sbufs[i]) {
-                uint32_t *w = ((__bridge id<MTLBuffer>)sbufs[i]).contents;
-                w[0] = 0xCAFE0000u + (uint32_t)i;
-                sok++;
+        @autoreleasepool {
+            for (int i = 0; i < 20; i++) {
+                sbufs[i] = EBuf(shHeap, 512 << 10, MTLResourceStorageModeShared | MTLResourceCPUCacheModeWriteCombined);
+                if (sbufs[i]) {
+                    uint32_t *w = ((__bridge id<MTLBuffer>)sbufs[i]).contents;
+                    w[0] = 0xCAFE0000u + (uint32_t)i;
+                    sok++;
+                }
             }
         }
         CHECK(sok == 20 && sp.chunkCount == 2 && sp.size >= (16u << 20) && sp.size <= (18u << 20),
               "1.4c: 20 buffer 512 KB (~10 MB) dung %lu khoi 8 MB (tong %.1f MB, khong bi thu thanh 2 MB)", (unsigned long)sp.chunkCount, MB(sp.size));
         int sbad = 0;
-        for (int i = 0; i < 20; i++) { uint32_t *w = ((__bridge id<MTLBuffer>)sbufs[i]).contents; if (w[0] != 0xCAFE0000u + (uint32_t)i) sbad++; ERel(sbufs[i]); }
-        [sp trim];
-        CHECK(sbad == 0 && sp.chunkCount == 0, "1.4c: du lieu shared dung, tra het thi con %lu khoi", (unsigned long)sp.chunkCount);
+        long rc0 = sbufs[0] ? (long)CFGetRetainCount((CFTypeRef)sbufs[0]) : -1;
+        @autoreleasepool {
+            for (int i = 0; i < 20; i++) {
+                uint32_t *w = ((__bridge id<MTLBuffer>)sbufs[i]).contents;
+                if (w[0] != 0xCAFE0000u + (uint32_t)i) sbad++;
+                ERel(sbufs[i]);
+                sbufs[i] = NULL;
+            }
+        }
+        id<MTLCommandBuffer> ssync = [q commandBuffer]; [ssync commit]; [ssync waitUntilCompleted];
+        for (int tries = 0; tries < 10; tries++) {
+            [sp trim];
+            if (sp.chunkCount == 0) break;
+            usleep(100000);
+        }
+        CHECK(sbad == 0 && sp.chunkCount == 0, "1.4c: du lieu shared dung, tra het thi con %lu khoi (used=%.1f MB, rc0=%ld)", (unsigned long)sp.chunkCount, MB(sp.usedSize), rc0);
         ERel(shHeap);
 
         // (d) Kho GDraw 8 MB -> 2 MB
@@ -158,7 +173,7 @@ int main(void) {
                          "fragment float4 f_test() { return float4(1,0,0,1); }\n";
         NSError *err = nil;
         id<MTLLibrary> lib = [dev newLibraryWithSource:src options:nil error:&err];
-        CHECK(lib != nil, "1.5: bien dich thu vien shader mau (%@)", err.localizedDescription ?: @"OK");
+        CHECK(lib != nil, "1.5: bien dich thu vien shader mau (%s)", (err.localizedDescription ?: @"OK").UTF8String);
         MTLVertexDescriptor *vd1 = [MTLVertexDescriptor vertexDescriptor];
         vd1.attributes[0].format = MTLVertexFormatFloat3; vd1.attributes[0].offset = 0; vd1.attributes[0].bufferIndex = 0;
         vd1.layouts[0].stride = 16; vd1.layouts[0].stepFunction = MTLVertexStepFunctionPerVertex;
