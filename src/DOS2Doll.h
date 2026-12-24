@@ -5,6 +5,7 @@
 // Khong phai do hop bao (doi hop bao thi khoang cach camera cung doi, nguoi phai to nho theo). Doc ma chua ra thu bi doi, nen chep
 // cac khoi so lieu moi khung khi trang mo va bao o nao thay doi, tu gia tri nao toi gia tri nao.
 #include <mach/mach.h>
+#include <wchar.h>
 
 #define kVA_EqTickSlot  0x101e48da8ULL
 #define kVA_EqTick      0x101673078ULL   // UIControllerPanelEquipment: moi khung (doi tuong, giay da qua)
