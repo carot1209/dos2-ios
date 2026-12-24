@@ -1,11 +1,13 @@
 // Chay tren macOS cua GitHub Actions: thu Dot 1 (v3.24) bang Metal that:
 //  - 1.4: thu nho kho placement (90,3 -> 40 MB + du phong device), kho shared (54 MB -> khoi 8 MB), kho texture nho (48 -> 24 MB), kho GDraw (8 -> 2 MB).
-//  - 1.5: giu lai shader bi miss trong MTLBinaryArchive bo sung (phien 1 miss + luu nen; phien 2 nap lai va HIT voi FailOnBinaryArchiveMiss).
+//  - 1.5: kho shader, moi shader mot file (shader dung chung mot nua, luu loi, file hong, doi ban iOS).
+//  - Hop huong dan: con tro cu sau khi mang thong diep doi cho (loi vang 24/12/2026).
 //  - 1.7: bat co 0x2 cho goi thuong, khong dung goi nen lien khoi, va khong xung dot voi DOS2Movie.
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <os/proc.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #define os_proc_available_memory() ((size_t)1 << 30)
 static NSMutableString *gOut;
 static void LogLine(NSString *fmt, ...) {
@@ -19,6 +21,8 @@ static void LogLine(NSString *fmt, ...) {
 #include "DOS2Mem.h"
 #include "DOS2Shader.h"
 #include "DOS2Movie.h"
+#include "DOS2Tutorial.h"
+#include "DOS2Stable.h"
 
 static int gBad = 0;
 #define CHECK(c, ...) do { BOOL ok_ = (c); printf("%s ", ok_ ? "DAT " : "HONG"); printf(__VA_ARGS__); puts(""); fflush(stdout); if (!ok_) gBad++; } while (0)
@@ -29,6 +33,10 @@ static void *ETexOff(void *heap, void *desc, size_t off) { return ((void *(*)(vo
 static void ERel(void *o) { ((void (*)(void *, SEL))(void *)objc_msgSend)(o, sel_registerName("release")); }
 
 static uint8_t *At(uint64_t va) { return (uint8_t *)(va + gSlide); }
+
+static void *tObj; static float tDt;
+static void t_tick(void *o, float dt) { tObj = o; tDt = dt; }
+static void *t_player(void *o, void *a, void *b, void *c) { (void)o; return (void *)((uintptr_t)a + (uintptr_t)b + (uintptr_t)c); }
 
 int main(void) {
     @autoreleasepool {
@@ -160,73 +168,125 @@ int main(void) {
         ERel(gHeap);
         (void)baseMB;
 
-        // ==================== 1.5: SHADER CACHE (MTLBinaryArchive) ====================
+        // ==================== 1.5: KHO SHADER, MOI SHADER MOT FILE ====================
+        NSFileManager *fm = [NSFileManager defaultManager];
         NSString *tmpDir = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"dos2_pso_test_%d", getpid()]];
-        [[NSFileManager defaultManager] createDirectoryAtPath:tmpDir withIntermediateDirectories:YES attributes:nil error:nil];
-        gPsoFlushDelay = 0.2;
-        InstallShaderCache(tmpDir);
-        CHECK(gPsoOn && gPsoRead == nil, "1.5: phien 1 bat dau khong co cache bo sung");
+        [fm createDirectoryAtPath:tmpDir withIntermediateDirectories:YES attributes:nil error:nil];
+        NSString *oldKho = [tmpDir stringByAppendingPathComponent:@"dos2_pso_cache.metallib"], *kho = [tmpDir stringByAppendingPathComponent:@"dos2_pso"];
+        [@"kho gop v3.24" writeToFile:oldKho atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        NSDictionary<NSString *, NSData *> *(^files)(void) = ^{
+            NSMutableDictionary *d = [NSMutableDictionary dictionary];
+            for (NSString *f in [fm contentsOfDirectoryAtPath:kho error:nil])
+                if ([f hasSuffix:@".metallib"]) d[f] = [NSData dataWithContentsOfFile:[kho stringByAppendingPathComponent:f]];
+            return [d copy];
+        };
+        gPsoMinMs = 0;                                    // may thu dich nhanh, luu het
+        InstallShaderCache(tmpDir); ShaderFlushNow();
+        CHECK(gPsoOn && gPsoTab.count == 0 && ![fm fileExistsAtPath:oldKho], "1.5: phien 1 kho rong, da bo kho gop cua v3.24");
 
         NSString *src = @"#include <metal_stdlib>\nusing namespace metal;\n"
                          "struct VIn { float3 p [[attribute(0)]]; };\n"
-                         "vertex float4 v_test(VIn in [[stage_in]]) { return float4(in.p, 1); }\n"
-                         "fragment float4 f_test() { return float4(1,0,0,1); }\n";
+                         "vertex float4 v_a(VIn in [[stage_in]]) { return float4(in.p, 1); }\n"
+                         "vertex float4 v_b(VIn in [[stage_in]]) { return float4(in.p * 2, 1); }\n"
+                         "fragment float4 f_a() { return float4(1,0,0,1); }\n"
+                         "fragment float4 f_b() { return float4(0,1,0,1); }\n";
         NSError *err = nil;
         id<MTLLibrary> lib = [dev newLibraryWithSource:src options:nil error:&err];
         CHECK(lib != nil, "1.5: bien dich thu vien shader mau (%s)", (err.localizedDescription ?: @"OK").UTF8String);
-        MTLVertexDescriptor *vd1 = [MTLVertexDescriptor vertexDescriptor];
-        vd1.attributes[0].format = MTLVertexFormatFloat3; vd1.attributes[0].offset = 0; vd1.attributes[0].bufferIndex = 0;
-        vd1.layouts[0].stride = 16; vd1.layouts[0].stepFunction = MTLVertexStepFunctionPerVertex;
-        MTLRenderPipelineDescriptor *rpd = [MTLRenderPipelineDescriptor new];
-        rpd.vertexFunction = [lib newFunctionWithName:@"v_test"];
-        rpd.fragmentFunction = [lib newFunctionWithName:@"f_test"];
-        rpd.vertexDescriptor = vd1;
-        rpd.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
-
-        // Tao 1 archive rong gia lap archive goc cua game
-        id<MTLBinaryArchive> gameArch = [dev newBinaryArchiveWithDescriptor:[MTLBinaryArchiveDescriptor new] error:&err];
-        rpd.binaryArchives = gameArch ? @[gameArch] : nil;
-
-        // Phien 1: lan 1 voi FailOnBinaryArchiveMiss -> MISS (nil)
-        NSError *e1 = nil;
-        id<MTLRenderPipelineState> ps1 = [dev newRenderPipelineStateWithDescriptor:rpd options:kPsoFailMiss reflection:nil error:&e1];
-        CHECK(ps1 == nil && gPsoMiss == 1, "1.5: phien 1 lan 1 miss dung nhu game (miss=%u)", gPsoMiss);
-
-        // Phien 1: lan 2 fallback khong co co 4 -> dich tu dau va tu luu nen
-        NSError *e2 = nil;
-        id<MTLRenderPipelineState> ps2 = [dev newRenderPipelineStateWithDescriptor:rpd error:&e2];
-        CHECK(ps2 != nil, "1.5: phien 1 lan 2 dich thanh cong");
-        // Them 1 pipeline cung ten ham nhung khac vertexDescriptor -> khong duoc bi trung khoa
-        MTLRenderPipelineDescriptor *rpd2 = [rpd copy];
-        MTLVertexDescriptor *vd2 = [MTLVertexDescriptor vertexDescriptor];
-        vd2.attributes[0].format = MTLVertexFormatHalf4; vd2.attributes[0].offset = 0; vd2.attributes[0].bufferIndex = 0;
-        vd2.layouts[0].stride = 8; vd2.layouts[0].stepFunction = MTLVertexStepFunctionPerVertex;
-        rpd2.vertexDescriptor = vd2;
-        id<MTLRenderPipelineState> ps2m = [dev newRenderPipelineStateWithDescriptor:rpd2 options:kPsoFailMiss reflection:nil error:nil];
-        id<MTLRenderPipelineState> ps2b = [dev newRenderPipelineStateWithDescriptor:rpd2 error:&e2];
-        CHECK(ps2m == nil && ps2b != nil, "1.5: phien 1 pipeline khac vertexDescriptor miss roi dich ok");
-        usleep(400000);
+        MTLRenderPipelineDescriptor *(^mk)(NSString *, NSString *, BOOL) = ^(NSString *v, NSString *f, BOOL half) {
+            MTLVertexDescriptor *vd = [MTLVertexDescriptor vertexDescriptor];
+            vd.attributes[0].format = half ? MTLVertexFormatHalf4 : MTLVertexFormatFloat3; vd.attributes[0].bufferIndex = 0;
+            vd.layouts[0].stride = half ? 8 : 16;
+            MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
+            d.vertexFunction = [lib newFunctionWithName:v]; d.fragmentFunction = [lib newFunctionWithName:f];
+            d.vertexDescriptor = vd; d.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+            return d;
+        };
+        // a/a; a/a khac dinh dang dinh; b/a dung chung nua fragment; a/b dung chung nua vertex (hai kieu da lam hong kho tren may that)
+        NSArray *four = @[mk(@"v_a", @"f_a", NO), mk(@"v_a", @"f_a", YES), mk(@"v_b", @"f_a", NO), mk(@"v_a", @"f_b", NO)];
+        BOOL made = YES;
+        for (MTLRenderPipelineDescriptor *d in four) made &= [dev newRenderPipelineStateWithDescriptor:d error:&err] != nil;
         ShaderFlushNow();
-        NSString *cacheFile = [tmpDir stringByAppendingPathComponent:@"dos2_pso_cache.metallib"];
-        unsigned long long csz = [[[NSFileManager defaultManager] attributesOfItemAtPath:cacheFile error:nil][NSFileSize] unsignedLongLongValue];
-        CHECK(csz > 0 && gPsoSaved == 2, "1.5: da luu du 2 pipeline khac nhau xuong dia (%llu byte, saved=%u)", csz, gPsoSaved);
+        NSDictionary *f1 = files();
+        CHECK(made && gPsoSaved == 4 && gPsoBad == 0 && f1.count == 4, "1.5: luu du 4 shader dung chung nua, moi cai mot file (luu %u, loi %u, file %lu)", gPsoSaved, gPsoBad, (unsigned long)f1.count);
+        [dev newRenderPipelineStateWithDescriptor:four[0] error:nil]; ShaderFlushNow();
+        CHECK(gPsoSaved == 4 && files().count == 4, "1.5: tao lai trong cung phien khong luu trung");
 
-        // Phien 2: mo lai game, nap lai cache bo sung -> ca 2 pipeline voi FailOnBinaryArchiveMiss phai HIT
-        InstallShaderCache(tmpDir);
-        CHECK(gPsoRead != nil, "1.5: phien 2 da nap lai cache bo sung");
-        rpd.binaryArchives = gameArch ? @[gameArch] : nil;
-        rpd2.binaryArchives = gameArch ? @[gameArch] : nil;
-        NSError *e3 = nil;
-        id<MTLRenderPipelineState> ps3 = [dev newRenderPipelineStateWithDescriptor:rpd options:kPsoFailMiss reflection:nil error:&e3];
-        id<MTLRenderPipelineState> ps3b = [dev newRenderPipelineStateWithDescriptor:rpd2 options:kPsoFailMiss reflection:nil error:&e3];
-        CHECK(ps3 != nil && ps3b != nil && gPsoHitExtra >= 2 && gPsoMiss == 0, "1.5: phien 2 HIT ca 2 pipeline voi FailOnBinaryArchiveMiss (hit=%u, miss=%u)", gPsoHitExtra, gPsoMiss);
-        CHECK(rpd.binaryArchives.count == (gameArch ? 1 : 0), "1.5: tra lai binaryArchives goc cua descriptor sau khi goi");
+        // Phien 2: ca 4 phai lay tu kho; them shader moi khong duoc dung vao file cu
+        InstallShaderCache(tmpDir); ShaderFlushNow();
+        made = YES;
+        for (MTLRenderPipelineDescriptor *d in four) made &= [dev newRenderPipelineStateWithDescriptor:d error:&err] != nil;
+        CHECK(made && gPsoHit == 4 && gPsoMiss == 0 && gPsoCompiled == 0, "1.5: phien 2 lay ca 4 tu kho (trung %u, truot %u, dich %u)", gPsoHit, gPsoMiss, gPsoCompiled);
+        CHECK(((MTLRenderPipelineDescriptor *)four[0]).binaryArchives.count == 0, "1.5: tra lai binaryArchives goc cua game");
+        id<MTLRenderPipelineState> p5 = [dev newRenderPipelineStateWithDescriptor:mk(@"v_b", @"f_b", NO) error:&err];
+        ShaderFlushNow();
+        NSDictionary *f2 = files();
+        BOOL same = YES;
+        for (NSString *k in f1) same &= [f2[k] isEqual:f1[k]];
+        CHECK(p5 && f2.count == 5 && same, "1.5: them shader o phien sau, 4 file cu nguyen tung byte (%lu file)", (unsigned long)f2.count);
 
-        // Doi phien ban OS trong .ver -> phai tu bo cache cu an toan
-        [@"old_ios_version" writeToFile:[tmpDir stringByAppendingPathComponent:@"dos2_pso_cache.ver"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
-        InstallShaderCache(tmpDir);
-        CHECK(gPsoRead == nil && ![[NSFileManager defaultManager] fileExistsAtPath:cacheFile], "1.5: doi OS tu dong xoa cache cu an toan");
-        [[NSFileManager defaultManager] removeItemAtPath:tmpDir error:nil];
+        // Luu loi: chi mat shader do
+        chmod(kho.fileSystemRepresentation, 0555);
+        id<MTLRenderPipelineState> p6 = [dev newRenderPipelineStateWithDescriptor:mk(@"v_b", @"f_b", YES) error:&err];
+        ShaderFlushNow();
+        chmod(kho.fileSystemRepresentation, 0755);
+        CHECK(p6 && gPsoBad == 1 && [files() isEqual:f2], "1.5: luu loi thi game van co shader va 5 file cu con nguyen (loi %u)", gPsoBad);
+
+        // Game hoi kho goc voi co 4: kho goc khong co thi lay tu kho cua ta, va khong de lai bao loi
+        id<MTLBinaryArchive> gameArch = [dev newBinaryArchiveWithDescriptor:[MTLBinaryArchiveDescriptor new] error:nil];
+        MTLRenderPipelineDescriptor *g4 = mk(@"v_a", @"f_a", NO);
+        g4.binaryArchives = gameArch ? @[gameArch] : nil;
+        NSError *e4 = nil;
+        id<MTLRenderPipelineState> p4 = [dev newRenderPipelineStateWithDescriptor:g4 options:kPsoFailMiss reflection:nil error:&e4];
+        CHECK(p4 && !e4 && g4.binaryArchives.count == (gameArch ? 1 : 0), "1.5: loi goi co co 4 cung lay duoc tu kho");
+
+        // File hong va file .tmp bo do: xoa rieng chung, cac file khac van dung
+        [@"rac" writeToFile:[kho stringByAppendingPathComponent:@"0000000000000001_0000000000000001_0_5.metallib"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        [@"rac" writeToFile:[kho stringByAppendingPathComponent:@"0000000000000002_0000000000000001_0_5.metallib.tmp"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        InstallShaderCache(tmpDir); ShaderFlushNow();
+        CHECK([files() isEqual:f2] && [fm contentsOfDirectoryAtPath:kho error:nil].count == 6, "1.5: bo file hong va file do dang, giu 5 file tot");
+
+        [@"ban iOS cu" writeToFile:[kho stringByAppendingPathComponent:@"ver.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        InstallShaderCache(tmpDir); ShaderFlushNow();
+        CHECK(gPsoTab.count == 0 && files().count == 0, "1.5: doi ban iOS thi bo kho cu");
+        gPsoMinMs = 1e9;
+        id<MTLRenderPipelineState> p7 = [dev newRenderPipelineStateWithDescriptor:four[0] error:&err];
+        ShaderFlushNow();
+        CHECK(p7 && files().count == 0, "1.5: shader dich nhanh hon nguong thi khong luu");
+        [fm removeItemAtPath:tmpDir error:nil];
+
+        // ==================== HOP HUONG DAN: CON TRO CU SAU KHI MANG DOI CHO ====================
+        gSlide = fakeSlide;
+        *(uint32_t *)At(kVA_TutTick) = 0xd102c3ff; *(uint32_t *)At(kVA_TutPlayer) = 0xd10383ff;
+        uint64_t *sTick = (uint64_t *)At(kVA_TutVt + 0x88), *sPl = (uint64_t *)At(kVA_TutVt + 0x78);
+        *sTick = kVA_TutTick + gSlide; *sPl = 123;        // o thu hai khong khop -> khong duoc dung vao
+        InstallTutorialFix();
+        CHECK(*sTick == (uint64_t)h_tutTick && *sPl == 123, "huong dan: chi doi o khop voi ban game da biet");
+        *sTick = kVA_TutTick + gSlide; *sPl = kVA_TutPlayer + gSlide;
+        InstallTutorialFix();
+        CHECK(*sTick == (uint64_t)h_tutTick && *sPl == (uint64_t)h_tutPlayer && (uint64_t)gTutTick == kVA_TutTick + gSlide, "huong dan: da dat ca hai o");
+        gTutTick = t_tick; gTutPlayer = t_player;
+        _Alignas(16) static uint8_t obj[0x200], oldA[0x10 + 2 * 0x50], newA[0x10 + 4 * 0x50];
+        uint8_t **cur = (uint8_t **)(obj + 0x180), **arr = (uint8_t **)(obj + 0x158);
+        uint64_t *cnt = (uint64_t *)(obj + 0x160);
+        void (*tick)(void *, float) = (void (*)(void *, float))*sTick;
+        *arr = *cur = oldA + 0x10; *cnt = 0x800002ULL | (2ULL << 24); oldA[0x11] = 1;
+        tick(obj, 0.25f);
+        CHECK(*cur == oldA + 0x10 && gTutFixed == 0 && tObj == obj && tDt == 0.25f, "huong dan: con tro con dung thi giu nguyen, goi ham goc du tham so");
+        // Them thong diep thu ba: mang doi cho, khoi cu thanh duong dan cai game nhu trong bao cao vang
+        memcpy(newA + 0x10, oldA + 0x10, 2 * 0x50);
+        strcpy((char *)oldA, "/var/containers/Bundle/Application/00000000");
+        *arr = newA + 0x10; *cnt = 0x800004ULL | (3ULL << 24);
+        CHECK(!memcmp(oldA + 0x10 + 0xc, "cation/0", 8), "huong dan: dung canh trong bao cao vang");
+        tick(obj, 0.25f);
+        CHECK(*cur == newA + 0x10 && gTutFixed == 1, "huong dan: con tro cu duoc chinh ve mang moi truoc khi ham goc doc");
+        *cur = oldA + 0x10;
+        void *(*pl)(void *, void *, void *, void *) = (void *(*)(void *, void *, void *, void *))*sPl;
+        CHECK(pl(obj, (void *)1, (void *)2, (void *)3) == (void *)6 && *cur == newA + 0x10, "huong dan: loi doi nguoi choi cung duoc chinh");
+        *cur = oldA + 0x10; newA[0x11] = 0;
+        CHECK(TutSync(obj) == 2 && !*cur, "huong dan: phan tu dau chua nap thi bo con tro");
+        *cur = oldA + 0x10; newA[0x11] = 1; *cnt = 0x800004ULL;
+        CHECK(TutSync(obj) == 2 && !*cur && TutSync(obj) == 0, "huong dan: mang rong thi bo con tro, khong co con tro thi khong lam gi");
 
         // ==================== 1.7: CO GOI 0x2 (pak_direct) ====================
         gSlide = fakeSlide;
@@ -244,6 +304,27 @@ int main(void) {
         CHECK(ch1 == 1 && paks[0][0x1e] == 2 && paks[1][0x1e] == 2 && paks[2][0x1e] == 6 && paks[3][0x1e] == 4 && paks[0][0x1f] == 5,
               "1.7: chi bat co 0x2 cho goi khong nen lien khoi (%u goi), khong dung uu tien", ch1);
         CHECK(PakDirectApply() == 0, "1.7: goi lai khong bat trung");
+
+        // ==================== CONG TAC "CHAY NHU v3.23" ====================
+        NSUserDefaults *ud = [[NSUserDefaults alloc] initWithSuiteName:@"dos2.thu.stable"];
+        NSArray<NSString *> *keys = @[@"gfx_heap_slim", @"gfx_shader_cache", @"pak_direct"];
+        for (NSString *k in keys) [ud setBool:YES forKey:k];
+        int on = 0, onStable = 0;
+        for (NSString *k in keys) on += NewOn(ud, k);
+        gStable = YES;
+        for (NSString *k in keys) onStable += NewOn(ud, k);
+        CHECK(on == 3 && onStable == 0, "v3.23: binh thuong bat %d/3 phan moi, bat cong tac thi con %d", on, onStable);
+        MTLHeapDescriptor *st = [MTLHeapDescriptor new];
+        st.size = kPlaceHeapSize; st.storageMode = MTLStorageModePrivate; st.type = MTLHeapTypePlacement;
+        InstallHeapHooks(YES, NewOn(ud, @"gfx_heap_slim"));
+        void *h1 = EHeap((__bridge void *)dev, (__bridge void *)st);
+        CHECK(h1 && object_getClass((__bridge id)h1) != [DOS2PlaceHeap class] && ((__bridge id<MTLHeap>)h1).size >= kPlaceHeapSize, "v3.23: kho placement la kho that du co nhu ban goc");
+        gStable = NO;
+        InstallHeapHooks(YES, NewOn(ud, @"gfx_heap_slim"));
+        void *h2 = EHeap((__bridge void *)dev, (__bridge void *)st);
+        CHECK(h2 && object_getClass((__bridge id)h2) == [DOS2PlaceHeap class], "v3.23: tat cong tac thi kho duoc thu nho lai");
+        ERel(h1); ERel(h2);
+        [ud removePersistentDomainForName:@"dos2.thu.stable"];
 
         puts(gBad ? "CO LOI" : "TAT CA DAT");
         fflush(stdout);

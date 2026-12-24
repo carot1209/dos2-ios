@@ -1,17 +1,15 @@
 #pragma once
-// v3.24 (Dot 1 - muc 1.5): giu lai cac shader/pipeline bi miss trong luc choi (bat/tat bang muc "gfx_shader_cache").
+// Giu lai cac shader game phai dich trong luc choi (muc "gfx_shader_cache").
 //
-// Dich nguoc 0x100b2f4ac:
-//  - Game dung san MTLBinaryArchive ([device+0x958]) cho 3.970 .pso luc khoi dong, goi newRenderPipelineState... voi
-//    options=4 (MTLPipelineOptionFailOnBinaryArchiveMiss). Khi miss, game goi lai lan 2 khong co co 4 de dich tu dau
-//    (ton 50-500 ms gay khung) nhung KHONG them vao archive va KHONG luu lai xuong dia.
-// Cach lam:
-//  - Mo mot MTLBinaryArchive bo sung rieng tai <Documents>/dos2_pso_cache.metallib (khong dung vao archive goc cua game,
-//    khong lam cham buoc "Metal Shader Cache" luc mo game).
-//  - gPsoRead chi DOC trong suot phien (khong khoa luong ve). Gan them gPsoRead vao desc.binaryArchives truoc khi tao pipeline.
-//  - Khi co pipeline dich moi (sau miss hoac >= 2 ms), copy descriptor day sang hang doi nen (QOS_CLASS_UTILITY) them vao
-//    gPsoWrite roi gom dot serializeToURL: ra file .tmp va rename() atomic.
-//  - Kem file .ver (OS version + app build): neu nang cap iOS thi tu bo cache cu, khong bao gio crash.
+// v3.24 gom tat ca vao MOT MTLBinaryArchive roi ghi de len file cu. Tren may that, ba phien deu hong: them mot shader dung chung
+// mot nua (vertex hoac fragment) voi shader da co trong kho thi serializeToURL bao "missing 'vertex' stage in pipeline no. N",
+// cac muc cu mat theo, va lan luu ke tiep ghi de file tot bang file gan rong (0.89 -> 0.05 MB).
+// Ban nay: MOI SHADER MOT FILE trong <Documents>/dos2_pso, khong bao gio ghi them vao file da co. Mot shader luu loi thi chi mat
+// chinh no. Chi luu shader ton tu gPsoMinMs tro len (cac shader 2-7 ms khong gay khung, luu chi ton cong).
+//
+// Khi tao shader: game goi newRenderPipelineStateWithDescriptor:error: cho shader khong co trong kho goc cua no. Neu ta co file
+// cung ten hai nua thi thu truoc voi rieng kho cua ta va co FailOnBinaryArchiveMiss: co ket qua = TRUNG that su (iOS so ma may),
+// khong co = dich binh thuong nhu cu. Nho vay log do duoc trung/truot va thoi gian lan dau so voi bay gio.
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
@@ -19,43 +17,44 @@
 #include <dlfcn.h>
 #include <os/lock.h>
 #include <stdio.h>
+#include <unistd.h>
 
 #define kPsoFailMiss (1UL << 2)   // MTLPipelineOptionFailOnBinaryArchiveMiss
+#define kPsoMaxFiles 300
+#define kPsoVariants 8            // cung ten, cung cau hinh nhung khac ma may
+
+@interface D2PsoGroup : NSObject { @public NSMutableArray *arch; unsigned firstMs; } @end
+@implementation D2PsoGroup @end
 
 static id<MTLDevice> gPsoDev;
-static id gPsoRead;               // id<MTLBinaryArchive> chi doc (ios 14+ / macos 11+)
-static id gPsoWrite;              // id<MTLBinaryArchive> chi dung tren gPsoQ
-static NSString *gPsoPath, *gPsoVerPath, *gPsoVerStr;
+static NSString *gPsoDir;
 static dispatch_queue_t gPsoQ;
-static NSMutableSet<NSString *> *gPsoSeen;
+static NSDictionary<NSNumber *, D2PsoGroup *> *gPsoTab;   // bam ten hai nua -> cac kho; khong doi nua sau khi gPsoReady = 1
+static int gPsoReady = 0;
+static NSMutableSet<NSString *> *gPsoHave;                // ten file (bo phan ms) dang co; chi dung tren gPsoQ
+static NSMutableSet<NSString *> *gPsoSeen;                // da xu ly trong phien nay
 static os_unfair_lock gPsoLock = OS_UNFAIR_LOCK_INIT;
 static IMP o_pso, o_psoOpt;
-static BOOL gPsoOn = NO, gPsoDirty = NO;
-static double gPsoFlushDelay = 3.0;
-static uint32_t gPsoFlushGen = 0;
-static uint32_t gPsoMiss = 0, gPsoCompiled = 0, gPsoSaved = 0, gPsoHitExtra = 0, gPsoLogged = 0;
-static uint32_t gPsoLastH = 0, gPsoLastM = 0, gPsoLastS = 0;
-static uint64_t gPsoCompileUs = 0;
+static BOOL gPsoOn = NO;
+static double gPsoMinMs = 8.0;
+static uint32_t gPsoHit = 0, gPsoMiss = 0, gPsoCompiled = 0, gPsoSaved = 0, gPsoBad = 0, gPsoLogged = 0, gPsoLast = 0;
+static uint64_t gPsoHitUs = 0, gPsoCompileUs = 0;
 static __thread int tPsoIn = 0;
-static __thread BOOL tPsoMissed = NO;
 
-static NSString *PsoBuildVersion(void) {
-    NSString *osv = [NSProcessInfo processInfo].operatingSystemVersionString ?: @"os";
-    NSString *app = [NSBundle mainBundle].infoDictionary[@"CFBundleVersion"] ?: @"0";
-    NSString *gpu = gPsoDev.name ?: @"gpu";
-    return [NSString stringWithFormat:@"%@|%@|%@", osv, app, gpu];
+static uint64_t PsoFnv(uint64_t h, const char *s) {
+    for (; s && *s; s++) h = (h ^ (uint8_t)*s) * 0x100000001b3ULL;
+    return (h ^ 0xff) * 0x100000001b3ULL;
 }
-static NSString *PsoDescKey(MTLRenderPipelineDescriptor *d) {
+static uint64_t PsoNames(MTLRenderPipelineDescriptor *d) {   // giong nhau giua cac phien; 0 = khong co ten
     NSString *vn = d.vertexFunction.name, *fn = d.fragmentFunction.name;
-    if (!vn.length && !fn.length) return nil;
-    NSMutableString *k = [NSMutableString stringWithFormat:@"%@:%p|%@:%p|d%lu|s%lu|sc%lu|a%d%d%d|t%lu",
-                          vn ?: @"", (__bridge void *)d.vertexFunction,
-                          fn ?: @"", (__bridge void *)d.fragmentFunction,
-                          (unsigned long)d.depthAttachmentPixelFormat,
-                          (unsigned long)d.stencilAttachmentPixelFormat,
-                          (unsigned long)d.rasterSampleCount,
-                          d.alphaToCoverageEnabled ? 1 : 0, d.alphaToOneEnabled ? 1 : 0, d.rasterizationEnabled ? 1 : 0,
-                          (unsigned long)d.inputPrimitiveTopology];
+    if (!vn.length && !fn.length) return 0;
+    return PsoFnv(PsoFnv(0xcbf29ce484222325ULL, vn.UTF8String), fn.UTF8String);
+}
+static NSString *PsoState(MTLRenderPipelineDescriptor *d) {
+    NSMutableString *k = [NSMutableString stringWithFormat:@"d%lu|s%lu|sc%lu|a%d%d%d|t%lu",
+                          (unsigned long)d.depthAttachmentPixelFormat, (unsigned long)d.stencilAttachmentPixelFormat,
+                          (unsigned long)d.rasterSampleCount, d.alphaToCoverageEnabled ? 1 : 0, d.alphaToOneEnabled ? 1 : 0,
+                          d.rasterizationEnabled ? 1 : 0, (unsigned long)d.inputPrimitiveTopology];
     for (NSUInteger i = 0; i < 8; i++) {
         MTLRenderPipelineColorAttachmentDescriptor *c = d.colorAttachments[i];
         if (!c || c.pixelFormat == MTLPixelFormatInvalid) continue;
@@ -81,213 +80,177 @@ static NSString *PsoDescKey(MTLRenderPipelineDescriptor *d) {
     }
     return k;
 }
-static void PsoSerializeLocked(void) {
-    if (@available(iOS 14.0, macOS 11.0, *)) {
-        if (!gPsoWrite || !gPsoPath || !gPsoDirty) return;
-        NSString *tmp = [gPsoPath stringByAppendingString:@".tmp"];
-        NSURL *u = [NSURL fileURLWithPath:tmp];
-        NSError *err = nil;
-        tPsoIn++;
-        BOOL ok = [(id<MTLBinaryArchive>)gPsoWrite serializeToURL:u error:&err];
-        tPsoIn--;
-        if (ok && rename(tmp.fileSystemRepresentation, gPsoPath.fileSystemRepresentation) == 0) {
-            gPsoDirty = NO;
-            [gPsoVerStr writeToFile:gPsoVerPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
-            unsigned long long sz = [[[NSFileManager defaultManager] attributesOfItemAtPath:gPsoPath error:nil][NSFileSize] unsignedLongLongValue];
-            LogLine(@"SHADER: da luu cache %.2f MB (tong them %u, miss %u, hit %u)", sz / 1048576.0, gPsoSaved, gPsoMiss, gPsoHitExtra);
-        } else {
-            unlink(tmp.fileSystemRepresentation);
-            LogLine(@"SHADER: luu cache loi: %@", err.localizedDescription ?: @"rename");
-        }
+// Chay tren gPsoQ. Kho rieng, chi co dung mot shader; ghi ra .tmp roi doi ten nen game tat giua chung cung khong co file do dang.
+static void PsoWriteOne(MTLRenderPipelineDescriptor *cp, uint64_t names, uint64_t state, unsigned ms) {
+    if (gPsoHave.count >= kPsoMaxFiles) return;
+    NSString *id0 = nil;
+    for (unsigned v = 0; v < kPsoVariants && !id0; v++) {
+        NSString *s = [NSString stringWithFormat:@"%016llx_%016llx_%u", names, state, v];
+        if (![gPsoHave containsObject:s]) id0 = s;
+    }
+    if (!id0) return;
+    NSString *path = [gPsoDir stringByAppendingPathComponent:[NSString stringWithFormat:@"%@_%u.metallib", id0, ms]];
+    NSString *tmp = [path stringByAppendingString:@".tmp"];
+    NSError *err = nil;
+    tPsoIn++;
+    id<MTLBinaryArchive> a = [gPsoDev newBinaryArchiveWithDescriptor:[MTLBinaryArchiveDescriptor new] error:&err];
+    BOOL ok = a && [a addRenderPipelineFunctionsWithDescriptor:cp error:&err] && [a serializeToURL:[NSURL fileURLWithPath:tmp] error:&err];
+    tPsoIn--;
+    if (ok && rename(tmp.fileSystemRepresentation, path.fileSystemRepresentation) == 0) {
+        [gPsoHave addObject:id0];
+        __atomic_add_fetch(&gPsoSaved, 1, __ATOMIC_RELAXED);
+    } else {
+        unlink(tmp.fileSystemRepresentation);
+        if (__atomic_add_fetch(&gPsoBad, 1, __ATOMIC_RELAXED) <= 10)
+            LogLine(@"SHADER: khong luu duoc %@ (cac shader khac khong anh huong): %@", cp.vertexFunction.name ?: @"-", err.localizedDescription ?: @"rename");
     }
 }
-static void PsoEnqueueSave(MTLRenderPipelineDescriptor *pd, double dtMs, BOOL afterMiss) {
-    if (!gPsoOn || !gPsoQ) return;
-    if (@available(iOS 14.0, macOS 11.0, *)) {
-        NSString *key = PsoDescKey(pd);
-        if (!key) return;
-        BOOL isNew = NO;
-        os_unfair_lock_lock(&gPsoLock);
-        if (![gPsoSeen containsObject:key]) { [gPsoSeen addObject:key]; isNew = YES; }
-        os_unfair_lock_unlock(&gPsoLock);
-        if (!isNew) return;
-        uint32_t lg = __atomic_add_fetch(&gPsoLogged, 1, __ATOMIC_RELAXED);
-        if (lg <= 30 || dtMs >= 10.0) {
-            LogLine(@"SHADER: moi %@ / %@ (%.1f ms%s)", pd.vertexFunction.name ?: @"-", pd.fragmentFunction.name ?: @"-", dtMs, afterMiss ? ", sau miss" : "");
-        }
-        MTLRenderPipelineDescriptor *cp = [pd copy];
-        cp.binaryArchives = nil;
-        dispatch_async(gPsoQ, ^{
-            @autoreleasepool { @try {
-                if (!gPsoWrite) {
-                    Class cls = NSClassFromString(@"MTLBinaryArchiveDescriptor");
-                    MTLBinaryArchiveDescriptor *ad = cls ? [cls new] : nil;
-                    if (!ad) return;
-                    if ([[NSFileManager defaultManager] fileExistsAtPath:gPsoPath])
-                        ad.url = [NSURL fileURLWithPath:gPsoPath];
-                    NSError *e = nil;
-                    tPsoIn++;
-                    gPsoWrite = [gPsoDev newBinaryArchiveWithDescriptor:ad error:&e];
-                    if (!gPsoWrite && ad.url) { ad.url = nil; gPsoWrite = [gPsoDev newBinaryArchiveWithDescriptor:ad error:nil]; }
-                    tPsoIn--;
-                }
-                if (!gPsoWrite) return;
-                NSError *err = nil;
-                tPsoIn++;
-                BOOL added = [(id<MTLBinaryArchive>)gPsoWrite addRenderPipelineFunctionsWithDescriptor:cp error:&err];
-                tPsoIn--;
-                if (!added) return;
-                __atomic_add_fetch(&gPsoSaved, 1, __ATOMIC_RELAXED);
-                gPsoDirty = YES;
-                uint32_t gen = ++gPsoFlushGen;
-                int64_t ns = (int64_t)(gPsoFlushDelay * (double)NSEC_PER_SEC);
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ns), gPsoQ, ^{
-                    if (gPsoFlushGen == gen) PsoSerializeLocked();
-                });
-            } @catch (NSException *ex) { } }
-        });
-    }
-}
-static void ShaderFlushNow(void) {
-    if (!gPsoOn || !gPsoQ) return;
-    dispatch_sync(gPsoQ, ^{
-        if (gPsoDirty) { gPsoFlushGen++; PsoSerializeLocked(); }
-    });
-}
-static void ShaderFlushAsync(void) {
-    if (!gPsoOn || !gPsoQ) return;
+static void PsoSave(MTLRenderPipelineDescriptor *pd, double ms) {
+    uint64_t names = PsoNames(pd);
+    if (!names || !gPsoQ) return;
+    NSString *state = PsoState(pd);
+    NSString *key = [NSString stringWithFormat:@"%p|%p|%@", (__bridge void *)pd.vertexFunction, (__bridge void *)pd.fragmentFunction, state];
+    os_unfair_lock_lock(&gPsoLock);
+    BOOL isNew = ![gPsoSeen containsObject:key];
+    if (isNew) [gPsoSeen addObject:key];
+    os_unfair_lock_unlock(&gPsoLock);
+    if (!isNew) return;
+    if (__atomic_add_fetch(&gPsoLogged, 1, __ATOMIC_RELAXED) <= 200)
+        LogLine(@"SHADER: moi %@ / %@ (%.1f ms)", pd.vertexFunction.name ?: @"-", pd.fragmentFunction.name ?: @"-", ms);
+    MTLRenderPipelineDescriptor *cp = [pd copy];
+    cp.binaryArchives = nil;
+    uint64_t sh = PsoFnv(0xcbf29ce484222325ULL, state.UTF8String);
     dispatch_async(gPsoQ, ^{
-        if (gPsoDirty) { gPsoFlushGen++; PsoSerializeLocked(); }
+        @autoreleasepool { @try { PsoWriteOne(cp, names, sh, (unsigned)(ms + 0.5)); } @catch (NSException *ex) { tPsoIn = 0; __atomic_add_fetch(&gPsoBad, 1, __ATOMIC_RELAXED); LogLine(@"SHADER: loi luu: %@", ex.reason); } }
     });
 }
-static NSArray *PsoAttachArchive(MTLRenderPipelineDescriptor *pd, BOOL *attached) {
-    *attached = NO;
-    if (!gPsoRead) return nil;
-    if (@available(iOS 14.0, macOS 11.0, *)) {
-        NSArray *old = pd.binaryArchives;
-        if (old && [old containsObject:gPsoRead]) return old;
-        pd.binaryArchives = old.count ? [old arrayByAddingObject:gPsoRead] : @[gPsoRead];
-        *attached = YES;
-        return old;
-    }
-    return nil;
+typedef void *(*PsoOptFn)(void *, SEL, void *, NSUInteger, void **, void **);
+typedef void *(*PsoFn)(void *, SEL, void *, void **);
+static void *PsoFromStore(void *d, void *desc, NSUInteger opt, void **refl) {
+    if (!o_psoOpt || !__atomic_load_n(&gPsoReady, __ATOMIC_ACQUIRE) || !gPsoTab.count) return NULL;
+    MTLRenderPipelineDescriptor *pd = (__bridge MTLRenderPipelineDescriptor *)desc;
+    D2PsoGroup *g = gPsoTab[@(PsoNames(pd))];
+    if (!g) return NULL;
+    NSArray *old = pd.binaryArchives;
+    pd.binaryArchives = g->arch;
+    double t0 = CACurrentMediaTime();
+    tPsoIn++;
+    void *res = ((PsoOptFn)o_psoOpt)(d, sel_registerName("newRenderPipelineStateWithDescriptor:options:reflection:error:"), desc, opt | kPsoFailMiss, refl, NULL);
+    tPsoIn--;
+    double ms = (CACurrentMediaTime() - t0) * 1000.0;
+    pd.binaryArchives = old;
+    if (!res) { __atomic_add_fetch(&gPsoMiss, 1, __ATOMIC_RELAXED); return NULL; }
+    __atomic_add_fetch(&gPsoHitUs, (uint64_t)(ms * 1000.0), __ATOMIC_RELAXED);
+    if (__atomic_add_fetch(&gPsoHit, 1, __ATOMIC_RELAXED) <= 60)
+        LogLine(@"SHADER: lay tu kho %@ (lan dau %u ms, nay %.1f ms)", pd.vertexFunction.name ?: @"-", g->firstMs, ms);
+    return res;
 }
-static void PsoRestoreArchive(MTLRenderPipelineDescriptor *pd, NSArray *old, BOOL attached) {
-    if (!attached) return;
-    if (@available(iOS 14.0, macOS 11.0, *)) pd.binaryArchives = old;
+static void *PsoMake(void *d, SEL s, void *desc, NSUInteger opt, void **refl, void **err, BOOL hasOpt) {
+    if (hasOpt && (opt & kPsoFailMiss)) {                 // game chi hoi kho goc cua no: hoi kho goc truoc, khong co moi den kho cua ta
+        tPsoIn++;
+        void *r = ((PsoOptFn)o_psoOpt)(d, s, desc, opt, refl, err);
+        tPsoIn--;
+        if (r) return r;
+        r = PsoFromStore(d, desc, opt, refl);
+        if (r && err) *err = NULL;                        // game coi "co loi" la hong du da co ket qua
+        return r;
+    }
+    void *res = PsoFromStore(d, desc, opt, refl);
+    if (res) return res;
+    double t0 = CACurrentMediaTime();
+    tPsoIn++;
+    res = hasOpt ? ((PsoOptFn)o_psoOpt)(d, s, desc, opt, refl, err) : ((PsoFn)o_pso)(d, s, desc, err);
+    tPsoIn--;
+    double ms = (CACurrentMediaTime() - t0) * 1000.0;
+    if (res && ms >= gPsoMinMs) {
+        __atomic_add_fetch(&gPsoCompiled, 1, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&gPsoCompileUs, (uint64_t)(ms * 1000.0), __ATOMIC_RELAXED);
+        PsoSave((__bridge MTLRenderPipelineDescriptor *)desc, ms);
+    }
+    return res;
 }
 static void *h_psoOpt(void *d, SEL s, void *desc, NSUInteger opt, void **refl, void **err) {
-    typedef void *(*Fn)(void *, SEL, void *, NSUInteger, void **, void **);
-    if (!gPsoOn || tPsoIn > 0 || !desc) return ((Fn)o_psoOpt)(d, s, desc, opt, refl, err);
-    MTLRenderPipelineDescriptor *pd = (__bridge MTLRenderPipelineDescriptor *)desc;
-    BOOL att = NO;
-    NSArray *old = PsoAttachArchive(pd, &att);
-    double t0 = CACurrentMediaTime();
-    tPsoIn++;
-    void *res = ((Fn)o_psoOpt)(d, s, desc, opt, refl, err);
-    tPsoIn--;
-    double dtMs = (CACurrentMediaTime() - t0) * 1000.0;
-    PsoRestoreArchive(pd, old, att);
-    if (opt & kPsoFailMiss) {
-        if (!res) {
-            tPsoMissed = YES;
-            __atomic_add_fetch(&gPsoMiss, 1, __ATOMIC_RELAXED);
-        } else {
-            tPsoMissed = NO;
-            if (att) __atomic_add_fetch(&gPsoHitExtra, 1, __ATOMIC_RELAXED);
-        }
-    } else if (res) {
-        BOOL am = tPsoMissed; tPsoMissed = NO;
-        if (am || dtMs >= 2.0) {
-            __atomic_add_fetch(&gPsoCompiled, 1, __ATOMIC_RELAXED);
-            __atomic_add_fetch(&gPsoCompileUs, (uint64_t)(dtMs * 1000.0), __ATOMIC_RELAXED);
-            PsoEnqueueSave(pd, dtMs, am);
-        }
-    }
-    return res;
+    if (!gPsoOn || tPsoIn > 0 || !desc) return ((PsoOptFn)o_psoOpt)(d, s, desc, opt, refl, err);
+    return PsoMake(d, s, desc, opt, refl, err, YES);
 }
 static void *h_pso(void *d, SEL s, void *desc, void **err) {
-    typedef void *(*Fn)(void *, SEL, void *, void **);
-    if (!gPsoOn || tPsoIn > 0 || !desc) return ((Fn)o_pso)(d, s, desc, err);
-    MTLRenderPipelineDescriptor *pd = (__bridge MTLRenderPipelineDescriptor *)desc;
-    BOOL att = NO;
-    NSArray *old = PsoAttachArchive(pd, &att);
-    double t0 = CACurrentMediaTime();
-    tPsoIn++;
-    void *res = ((Fn)o_pso)(d, s, desc, err);
-    tPsoIn--;
-    double dtMs = (CACurrentMediaTime() - t0) * 1000.0;
-    PsoRestoreArchive(pd, old, att);
-    if (res) {
-        BOOL am = tPsoMissed; tPsoMissed = NO;
-        if (am || dtMs >= 2.0) {
-            __atomic_add_fetch(&gPsoCompiled, 1, __ATOMIC_RELAXED);
-            __atomic_add_fetch(&gPsoCompileUs, (uint64_t)(dtMs * 1000.0), __ATOMIC_RELAXED);
-            PsoEnqueueSave(pd, dtMs, am);
-        }
-    }
-    return res;
+    if (!gPsoOn || tPsoIn > 0 || !desc) return ((PsoFn)o_pso)(d, s, desc, err);
+    return PsoMake(d, s, desc, 0, NULL, err, NO);
 }
+static void ShaderFlushNow(void) { if (gPsoQ) dispatch_sync(gPsoQ, ^{ }); }   // cho het viec nen (dung trong bai thu)
 static void ShaderTick10(void) {
     if (!gPsoOn) return;
-    uint32_t h = __atomic_load_n(&gPsoHitExtra, __ATOMIC_RELAXED);
-    uint32_t m = __atomic_load_n(&gPsoMiss, __ATOMIC_RELAXED);
-    uint32_t s = __atomic_load_n(&gPsoSaved, __ATOMIC_RELAXED);
-    if (h != gPsoLastH || m != gPsoLastM || s != gPsoLastS) {
-        gPsoLastH = h; gPsoLastM = m; gPsoLastS = s;
-        double ms = (double)__atomic_load_n(&gPsoCompileUs, __ATOMIC_RELAXED) / 1000.0;
-        LogLine(@"SHADER 10s: hit_cache=%u miss=%u dich_moi=%u (%.0f ms) da_luu=%u", h, m, gPsoCompiled, ms, s);
+    uint32_t h = __atomic_load_n(&gPsoHit, __ATOMIC_RELAXED), m = __atomic_load_n(&gPsoMiss, __ATOMIC_RELAXED);
+    uint32_t c = __atomic_load_n(&gPsoCompiled, __ATOMIC_RELAXED), s = __atomic_load_n(&gPsoSaved, __ATOMIC_RELAXED);
+    if (h + m + c + s == gPsoLast) return;
+    gPsoLast = h + m + c + s;
+    LogLine(@"SHADER 10s: tu dau phien: lay tu kho %u (%.0f ms), kho khong khop %u, dich moi %u (%.0f ms), da luu %u, luu loi %u", h,
+            (double)__atomic_load_n(&gPsoHitUs, __ATOMIC_RELAXED) / 1000.0, m, c, (double)__atomic_load_n(&gPsoCompileUs, __ATOMIC_RELAXED) / 1000.0, s, gPsoBad);
+}
+static void PsoLoadDir(BOOL keep) {                       // tren gPsoQ; keep = NO: iOS hoac game da doi ban, bo het
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSMutableDictionary<NSNumber *, D2PsoGroup *> *tab = [NSMutableDictionary dictionary];
+    unsigned n = 0, bad = 0; unsigned long long bytes = 0;
+    double t0 = CACurrentMediaTime();
+    for (NSString *f in [fm contentsOfDirectoryAtPath:gPsoDir error:nil]) {
+        if ([f isEqualToString:@"ver.txt"]) continue;
+        NSString *p = [gPsoDir stringByAppendingPathComponent:f];
+        unsigned long long names = 0, state = 0; unsigned v = 0, ms = 0;
+        id a = nil;
+        if (keep && [f hasSuffix:@".metallib"] && sscanf(f.UTF8String, "%16llx_%16llx_%u_%u", &names, &state, &v, &ms) == 4) {
+            MTLBinaryArchiveDescriptor *ad = [MTLBinaryArchiveDescriptor new];
+            ad.url = [NSURL fileURLWithPath:p];
+            tPsoIn++;
+            a = [gPsoDev newBinaryArchiveWithDescriptor:ad error:nil];
+            tPsoIn--;
+        }
+        if (!a) { unlink(p.fileSystemRepresentation); bad++; continue; }
+        D2PsoGroup *g = tab[@(names)];
+        if (!g) { g = [D2PsoGroup new]; g->arch = [NSMutableArray array]; tab[@(names)] = g; }
+        [g->arch addObject:a];
+        g->firstMs = MAX(g->firstMs, ms);
+        [gPsoHave addObject:[NSString stringWithFormat:@"%016llx_%016llx_%u", names, state, v]];
+        bytes += [[fm attributesOfItemAtPath:p error:nil][NSFileSize] unsignedLongLongValue];
+        n++;
     }
+    gPsoTab = tab;
+    __atomic_store_n(&gPsoReady, 1, __ATOMIC_RELEASE);
+    LogLine(@"SHADER: kho co %u shader (%.2f MB, mo mat %.0f ms), bo %u file", n, bytes / 1048576.0, (CACurrentMediaTime() - t0) * 1000.0, bad);
 }
 static void InstallShaderCache(NSString *docs) {
     if (!docs) return;
-    if (@available(iOS 14.0, macOS 11.0, *)) {
-        id (*mk)(void) = (id (*)(void))dlsym(RTLD_DEFAULT, "MTLCreateSystemDefaultDevice");
-        gPsoDev = mk ? mk() : nil;
-        if (!gPsoDev) { LogLine(@"SHADER: khong co thiet bi Metal"); return; }
-        if (!gPsoQ) gPsoQ = dispatch_queue_create("dos2odr.pso", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
-        dispatch_sync(gPsoQ, ^{ gPsoWrite = nil; gPsoDirty = NO; gPsoFlushGen++; });
-        gPsoPath = [docs stringByAppendingPathComponent:@"dos2_pso_cache.metallib"];
-        gPsoVerPath = [docs stringByAppendingPathComponent:@"dos2_pso_cache.ver"];
-        gPsoVerStr = PsoBuildVersion();
-        gPsoRead = nil;
-        gPsoSeen = [NSMutableSet set];
-        gPsoMiss = gPsoCompiled = gPsoSaved = gPsoHitExtra = gPsoLogged = 0;
-        gPsoLastH = gPsoLastM = gPsoLastS = 0; gPsoCompileUs = 0;
+    id (*mk)(void) = (id (*)(void))dlsym(RTLD_DEFAULT, "MTLCreateSystemDefaultDevice");
+    if (!gPsoDev) gPsoDev = mk ? mk() : nil;
+    if (!gPsoDev) { LogLine(@"SHADER: khong co thiet bi Metal"); return; }
+    if (!gPsoQ) gPsoQ = dispatch_queue_create("dos2odr.pso", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+    ShaderFlushNow();
+    __atomic_store_n(&gPsoReady, 0, __ATOMIC_RELEASE);
+    gPsoHave = [NSMutableSet set]; gPsoSeen = [NSMutableSet set];
+    gPsoHit = gPsoMiss = gPsoCompiled = gPsoSaved = gPsoBad = gPsoLogged = gPsoLast = 0;
+    gPsoHitUs = gPsoCompileUs = 0;
 
-        NSFileManager *fm = [NSFileManager defaultManager];
-        if ([fm fileExistsAtPath:gPsoPath]) {
-            NSString *oldVer = [NSString stringWithContentsOfFile:gPsoVerPath encoding:NSUTF8StringEncoding error:nil];
-            if (![oldVer isEqualToString:gPsoVerStr]) {
-                [fm removeItemAtPath:gPsoPath error:nil];
-                [fm removeItemAtPath:gPsoVerPath error:nil];
-                LogLine(@"SHADER: doi phien ban he thong, xoa cache cu");
-            } else {
-                Class cls = NSClassFromString(@"MTLBinaryArchiveDescriptor");
-                MTLBinaryArchiveDescriptor *ad = cls ? [cls new] : nil;
-                if (ad) ad.url = [NSURL fileURLWithPath:gPsoPath];
-                NSError *err = nil;
-                tPsoIn++;
-                gPsoRead = ad ? [gPsoDev newBinaryArchiveWithDescriptor:ad error:&err] : nil;
-                tPsoIn--;
-                if (!gPsoRead) {
-                    [fm removeItemAtPath:gPsoPath error:nil];
-                    LogLine(@"SHADER: cache cu hong (%@), da xoa", err.localizedDescription);
-                } else {
-                    unsigned long long sz = [[fm attributesOfItemAtPath:gPsoPath error:nil][NSFileSize] unsignedLongLongValue];
-                    LogLine(@"SHADER: da nap cache bo sung %.2f MB", sz / 1048576.0);
-                }
-            }
-        } else {
-            LogLine(@"SHADER: chua co cache bo sung, se luu dan cac shader moi");
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *f in @[@"dos2_pso_cache.metallib", @"dos2_pso_cache.metallib.tmp", @"dos2_pso_cache.ver"])   // kho gop cua v3.24
+        unlink([docs stringByAppendingPathComponent:f].fileSystemRepresentation);
+    gPsoDir = [docs stringByAppendingPathComponent:@"dos2_pso"];
+    if (![fm createDirectoryAtPath:gPsoDir withIntermediateDirectories:YES attributes:nil error:nil]) { LogLine(@"SHADER: khong tao duoc thu muc kho"); return; }
+    NSString *vp = [gPsoDir stringByAppendingPathComponent:@"ver.txt"];
+    NSString *ver = [NSString stringWithFormat:@"%@|%@|%@", [NSProcessInfo processInfo].operatingSystemVersionString ?: @"os",
+                     [NSBundle mainBundle].infoDictionary[@"CFBundleVersion"] ?: @"0", gPsoDev.name ?: @"gpu"];
+    BOOL keep = [[NSString stringWithContentsOfFile:vp encoding:NSUTF8StringEncoding error:nil] isEqualToString:ver];
+    if (!keep) [ver writeToFile:vp atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    dispatch_async(gPsoQ, ^{ @autoreleasepool { @try { PsoLoadDir(keep); } @catch (NSException *ex) { LogLine(@"SHADER: loi mo kho: %@", ex.reason); } } });
+
+    if (!o_pso) {
+        Class c = object_getClass(gPsoDev);
+        Method m1 = class_getInstanceMethod(c, sel_registerName("newRenderPipelineStateWithDescriptor:error:"));
+        Method m2 = class_getInstanceMethod(c, sel_registerName("newRenderPipelineStateWithDescriptor:options:reflection:error:"));
+        if (m1 && m2) {
+            o_psoOpt = method_getImplementation(m2);      // truoc: h_pso can san ham nay
+            o_pso = method_getImplementation(m1);
+            method_setImplementation(m2, (IMP)h_psoOpt);
+            method_setImplementation(m1, (IMP)h_pso);
         }
-        if (!o_pso) {
-            Class c = object_getClass(gPsoDev);
-            Method m1 = class_getInstanceMethod(c, sel_registerName("newRenderPipelineStateWithDescriptor:error:"));
-            Method m2 = class_getInstanceMethod(c, sel_registerName("newRenderPipelineStateWithDescriptor:options:reflection:error:"));
-            if (m1) { o_pso = method_getImplementation(m1); method_setImplementation(m1, (IMP)h_pso); }
-            if (m2) { o_psoOpt = method_getImplementation(m2); method_setImplementation(m2, (IMP)h_psoOpt); }
-        }
-        gPsoOn = (o_pso != NULL || o_psoOpt != NULL);
     }
+    gPsoOn = o_pso != NULL;
 }
